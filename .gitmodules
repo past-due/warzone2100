@@ -95,3 +95,6 @@
 [submodule "3rdparty/libwebm"]
 	path = 3rdparty/libwebm
 	url = https://github.com/webmproject/libwebm.git
+[submodule "data/graphics_overrides/remastered"]
+	path = data/graphics_overrides/remastered
+	url = https://github.com/Warzone2100/data-graphics-remastered.git
