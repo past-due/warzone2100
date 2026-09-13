@@ -595,6 +595,9 @@ bool rebuildSearchPath(searchPathMode mode, bool force)
 		auto terrainQualityOverrideBasePath = getCurrentTerrainOverrideBaseSourcePath();
 		bool loadedTerrainTextureOverrides = false;
 
+		auto graphicsOverridesBasePath = "";
+		bool loadedGraphicsOverrides = false;
+
 		switch (mode)
 		{
 		case mod_clean:
@@ -671,6 +674,7 @@ bool rebuildSearchPath(searchPathMode mode, bool force)
 				// Add plain dir
 				WZ_PHYSFS_MountSearchPathWrapper(curSearchPath->path.c_str(), NULL, PHYSFS_APPEND);
 
+				// TODO: REFACTOR THIS OUT
 				if (terrainQualityOverrideBasePath.has_value() && !loadedTerrainTextureOverrides)
 				{
 					// Add terrain quality override files
@@ -683,12 +687,15 @@ bool rebuildSearchPath(searchPathMode mode, bool force)
 						debug(LOG_INFO, "Loaded terrain overrides from: %s", curSearchPath->path.c_str());
 					}
 				}
+				// END TODO: REFACTOR
 
 				// Add base files
 				tmpstr = curSearchPath->path + "base";
 				WZ_PHYSFS_MountSearchPathWrapper(tmpstr.c_str(), NULL, PHYSFS_APPEND);
 				tmpstr = curSearchPath->path + "base.wz";
 				WZ_PHYSFS_MountSearchPathWrapper(tmpstr.c_str(), NULL, PHYSFS_APPEND);
+
+				// TODO: If graphics overrides are specified, mount to WZ_CURRENT_GRAPHICS_OVERRIDES_PREFIX
 			}
 			break;
 		case mod_multiplay:
@@ -755,6 +762,8 @@ bool rebuildSearchPath(searchPathMode mode, bool force)
 				WZ_PHYSFS_MountSearchPathWrapper(tmpstr.c_str(), NULL, PHYSFS_APPEND);
 				tmpstr = curSearchPath->path + "base.wz";
 				WZ_PHYSFS_MountSearchPathWrapper(tmpstr.c_str(), NULL, PHYSFS_APPEND);
+
+				// TODO: If graphics overrides are specified, mount to WZ_CURRENT_GRAPHICS_OVERRIDES_PREFIX
 			}
 			break;
 		default:
