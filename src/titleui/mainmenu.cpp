@@ -860,7 +860,7 @@ private:
 	uint32_t copiedAt = 0;
 };
 
-/// The copyright line: opens the About screen
+/// The copyright line: opens the About popover
 class MainMenuLegalLine : public MenuControl
 {
 public:
@@ -868,7 +868,6 @@ public:
 	{
 		text.setText(WzString::fromUtf8(version_getProjectCopyrightNotice())); // (not translated)
 		setTip(_("About Warzone 2100 and its license"));
-		setOnClick([](MenuControl &) { schedule([]() { showAboutScreen(); }); });
 	}
 	int32_t idealWidth() override
 	{
@@ -1228,6 +1227,16 @@ void MainMenuForm::build()
 	info->refreshUpdate();
 	attach(info);
 	legal = std::make_shared<MainMenuLegalLine>();
+	std::weak_ptr<MainMenuForm> weakSelf = std::static_pointer_cast<MainMenuForm>(shared_from_this());
+	legal->setOnClick([weakSelf](MenuControl &) {
+		schedule([weakSelf]() {
+			// (over the line: the menu's, as a rebuild for another size makes a new one)
+			showAboutScreen([weakSelf]() {
+				auto self = weakSelf.lock();
+				return (self && self->legal) ? self->legal->screenGeometry() : WzRect();
+			});
+		});
+	});
 	attach(legal);
 
 	// The highlight stays where it was only while the keys or a gamepad own it
