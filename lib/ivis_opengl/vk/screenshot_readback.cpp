@@ -323,7 +323,7 @@ bool ScreenshotReadback::requestCapture(std::function<void(std::unique_ptr<Captu
 }
 
 void ScreenshotReadback::recordCopy(VkRoot& root, ::vk::CommandBuffer drawCmd,
-	gfx_api::abstract_texture* swapchainColor, ::vk::Image swapchainImage)
+	gfx_api::abstract_texture* swapchainColor, ::vk::Image swapchainImage, ::vk::ImageLayout finalLayout)
 {
 	if (!_awaitingRecord.has_value())
 	{
@@ -371,12 +371,25 @@ void ScreenshotReadback::recordCopy(VkRoot& root, ::vk::CommandBuffer drawCmd,
 	drawCmd.pipelineBarrier(::vk::PipelineStageFlagBits::eTransfer, ::vk::PipelineStageFlagBits::eHost,
 		::vk::DependencyFlags(), nullptr, hostReadBarrier, nullptr, root.vkDynLoader);
 
-	root.transitionImageLayout(drawCmd, swapchainColor,
-		::vk::ImageLayout::eTransferSrcOptimal, ::vk::ImageLayout::ePresentSrcKHR,
-		::vk::PipelineStageFlagBits::eTransfer,
-		::vk::PipelineStageFlagBits::eBottomOfPipe,
-		::vk::AccessFlagBits::eTransferRead,
-		::vk::AccessFlags{});
+	if (finalLayout == ::vk::ImageLayout::eShaderReadOnlyOptimal)
+	{
+		root.transitionImageLayout(drawCmd, swapchainColor,
+			::vk::ImageLayout::eTransferSrcOptimal, ::vk::ImageLayout::eShaderReadOnlyOptimal,
+			::vk::PipelineStageFlagBits::eTransfer,
+			::vk::PipelineStageFlagBits::eFragmentShader,
+			::vk::AccessFlags{}, // only a read precedes this (a write-after-read needs no memory dependency)
+			::vk::AccessFlagBits::eShaderRead);
+	}
+	else
+	{
+		ASSERT(finalLayout == ::vk::ImageLayout::ePresentSrcKHR, "Unexpected final layout: %s", ::vk::to_string(finalLayout).c_str());
+		root.transitionImageLayout(drawCmd, swapchainColor,
+			::vk::ImageLayout::eTransferSrcOptimal, ::vk::ImageLayout::ePresentSrcKHR,
+			::vk::PipelineStageFlagBits::eTransfer,
+			::vk::PipelineStageFlagBits::eBottomOfPipe,
+			::vk::AccessFlagBits::eTransferRead,
+			::vk::AccessFlags{});
+	}
 
 	capture.gpuRecorded = true;
 	_pendingThisSubmit = std::move(capture);

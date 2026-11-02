@@ -44,6 +44,7 @@ file(GLOB HEADERS
 	"vk/layout_translation.h"
 	"vk/pass_layout_key.h"
 	"vk/pre_pass_barrier_emitter.h"
+	"vk/prerotation_presenter.h"
 	"vk/render_pass_layout_cache.h"
 	"vk/screen_frame_coordinator.h"
 	"vk/screenshot_readback.h"
@@ -217,6 +218,10 @@ if(WZ_ENABLE_BACKEND_VULKAN)
 		set(VulkanHeaders_INCLUDE_DIRS "${vulkan_headers_SOURCE_DIR}/include")
 		message(STATUS "Using fetched Vulkan headers: ${VulkanHeaders_INCLUDE_DIRS}")
 	endif()
+	if(ANDROID AND NOT VulkanHeaders_FOUND)
+		# The NDK's headers are too old. Newer ones come from vcpkg (see the "vulkan" feature in vcpkg.json)
+		message(FATAL_ERROR "Vulkan headers 290+ not found. On Android they come from vcpkg (vulkan-headers, in the \"vulkan\" feature): with prebuilt dependencies (-Pwz.vcpkgInstalledDir), reinstall them.")
+	endif()
 	if(VulkanHeaders_FOUND AND TARGET glsl_compilation)
 		target_compile_definitions(ivis-opengl PUBLIC "-DWZ_VULKAN_ENABLED")
 		message(STATUS "@@ Using VulkanHeaders_INCLUDE_DIRS=${VulkanHeaders_INCLUDE_DIRS}")
@@ -232,6 +237,8 @@ if(WZ_ENABLE_BACKEND_VULKAN)
 			"vk/layout_translation.cpp"
 			"vk/pass_layout_key.cpp"
 			"vk/pre_pass_barrier_emitter.cpp"
+			"vk/prerotation_presenter.cpp"
+			"vk/vkroot_prerotation.cpp"
 			"vk/render_pass_layout_cache.cpp"
 			"vk/screen_frame_coordinator.cpp"
 			"vk/screenshot_readback.cpp"

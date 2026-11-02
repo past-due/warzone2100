@@ -43,6 +43,7 @@
 #include "vk/layout_key_builder.h"
 #include "vk/pass_layout_key.h"
 #include "vk/pre_pass_barrier_emitter.h"
+#include "vk/prerotation_presenter.h"
 #include "vk/render_pass_layout_cache.h"
 #include "vk/screen_frame_coordinator.h"
 #include "vk/screenshot_readback.h"
@@ -1341,6 +1342,10 @@ private:
 	bool recreateSwapchain(const vk::Result& reason);
 	void sealActivePassForFrameFinish();
 	void sealDrawCommandBufferForPresent();
+	// Surface pre-rotation (vk/vkroot_prerotation.cpp)
+	gfx_api::vk::PreRotationPresenter::Plan planSurfacePreRotation(const SwapChainSupportDetails& swapChainSupport, vk::Format format);
+	void createSurfacePreRotation(gfx_api::vk::PreRotationPresenter::Plan&& plan, vk::Format format);
+	void sealPreRotatedFrame(vk::CommandBuffer drawCmdBuffer, gfx_api::abstract_texture* swapchainColor, bool swapchainImageAcquired);
 	void sealAndSubmitTransferGraphics(ScreenFramePipelineState& state);
 
 	void ensureRenderPassPSOCapacity(size_t requiredCount);
@@ -1429,6 +1434,10 @@ private:
 	mutable gfx_api::vk::FrameLayoutTracker _frameLayoutTracker;
 	/// Swapchain screenshot readback.
 	gfx_api::vk::ScreenshotReadback _screenshotReadback;
+	/// Surface pre-rotation (Android). While active, `swapchainImages` / `swapchainImageView` are its
+	/// render targets (at `swapchainSize`, the window's current orientation), and the real swapchain
+	/// images are only written by its final rotating blit.
+	gfx_api::vk::PreRotationPresenter _preRotation;
 	/// Batched pre-pass barriers from `CompiledPass::prePassBarriers`.
 	gfx_api::vk::PrePassBarrierEmitter _barrierEmitter;
 	/// Warm render-pass layout ids keyed by `CompiledPass::graphIndex`.

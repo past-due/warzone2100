@@ -94,8 +94,10 @@ public:
 
 	bool hasAwaitingRecord() const { return _awaitingRecord.has_value(); }
 
+	/// Copy the swapchain color image, then leave it in `finalLayout`: PresentSrcKHR, or
+	/// ShaderReadOnlyOptimal when it's the source of the pre-rotation blit.
 	void recordCopy(VkRoot& root, ::vk::CommandBuffer drawCmd, ::gfx_api::abstract_texture* swapchainColor,
-		::vk::Image swapchainImage);
+		::vk::Image swapchainImage, ::vk::ImageLayout finalLayout = ::vk::ImageLayout::ePresentSrcKHR);
 
 	void markCurrentCaptureSubmitted(uint32_t ringSlot);
 

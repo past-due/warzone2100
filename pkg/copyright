@@ -601,10 +601,12 @@ Files: data/base/menuscene/*
        lib/ivis_opengl/vk/layout_sync.*
        lib/ivis_opengl/vk/layout_translation.*
        lib/ivis_opengl/vk/pass_layout_key.*
+       lib/ivis_opengl/vk/prerotation_presenter.*
        lib/ivis_opengl/vk/render_pass_layout_cache.*
        lib/ivis_opengl/vk/screen_frame_coordinator.*
        lib/ivis_opengl/vk/screenshot_readback.*
        lib/ivis_opengl/vk/swapchain_presentation_state.*
+       lib/ivis_opengl/vk/vkroot_prerotation.cpp
        lib/ivis_opengl/vk/vulkan_hpp_include.h
        lib/ivis_opengl/vk/warm_entry.h
        lib/ivis_opengl/vk/wz_vk.h

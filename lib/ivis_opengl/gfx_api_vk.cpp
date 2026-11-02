@@ -4958,6 +4958,7 @@ void VkRoot::destroySwapchainAndSwapchainSpecificStuff(bool doDestroySwapchain)
 	}
 	swapchainImageView.clear();
 	swapchainImages.clear();
+	_preRotation.destroy();
 
 	if(doDestroySwapchain && swapchain)
 	{
@@ -5356,6 +5357,10 @@ void VkRoot::createSwapchain(bool allowHandleSurfaceLost)
 	surfaceFormat = chooseSwapSurfaceFormat(swapChainSupport.formats);
 	debug(LOG_3D, "Using surface format: %s - %s", to_string(surfaceFormat.format).c_str(), to_string(surfaceFormat.colorSpace).c_str());
 
+	// Surface pre-rotation (see vk/prerotation_presenter.h, vk/vkroot_prerotation.cpp)
+	gfx_api::vk::PreRotationPresenter::Plan preRotationPlan = planSurfacePreRotation(swapChainSupport, surfaceFormat.format);
+	const uint32_t preRotation = preRotationPlan.rotation;
+
 	// pick compositeAlpha
 	vk::CompositeAlphaFlagBitsKHR compositeAlphaMode = vk::CompositeAlphaFlagBitsKHR::eOpaque;
 	if (swapChainSupport.capabilities.supportedCompositeAlpha & vk::CompositeAlphaFlagBitsKHR::eOpaque)
@@ -5374,8 +5379,8 @@ void VkRoot::createSwapchain(bool allowHandleSurfaceLost)
 
 	const vk::ImageUsageFlags desiredScreenshotUsage =
 		vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferSrc;
-	_swapchainSupportsScreenshotReadback =
-		(swapChainSupport.capabilities.supportedUsageFlags & desiredScreenshotUsage) == desiredScreenshotUsage;
+	_swapchainSupportsScreenshotReadback = (preRotation != 0) // screenshots read the pre-rotation render target
+		|| (swapChainSupport.capabilities.supportedUsageFlags & desiredScreenshotUsage) == desiredScreenshotUsage;
 	if (!_swapchainSupportsScreenshotReadback)
 	{
 		debug(LOG_WARNING, "Swapchain does not support TRANSFER_SRC; Vulkan screenshots disabled");
@@ -5385,13 +5390,14 @@ void VkRoot::createSwapchain(bool allowHandleSurfaceLost)
 		.setSurface(surface)
 		.setMinImageCount(swapchainDesiredImageCount)
 		.setPresentMode(presentMode)
-		.setImageUsage(_swapchainSupportsScreenshotReadback
+		.setImageUsage((_swapchainSupportsScreenshotReadback && preRotation == 0)
 			? desiredScreenshotUsage
 			: vk::ImageUsageFlagBits::eColorAttachment)
 		.setImageArrayLayers(1)
 		.setCompositeAlpha(compositeAlphaMode)
 		.setClipped(true)
-		.setImageExtent(swapchainSize)
+		.setPreTransform(preRotationPlan.preTransform)
+		.setImageExtent(preRotationPlan.presentExtent)
 		.setImageFormat(surfaceFormat.format)
 		.setImageColorSpace(surfaceFormat.colorSpace)
 		.setImageSharingMode(vk::SharingMode::eExclusive)
@@ -5448,6 +5454,11 @@ void VkRoot::createSwapchain(bool allowHandleSurfaceLost)
 	// createSwapchainImageViews
 	swapchainImages = dev.getSwapchainImagesKHR(swapchain, vkDynLoader);
 	debug(LOG_3D, "Requested swapchain minImageCount: %" PRIu32", received: %zu", swapchainDesiredImageCount, swapchainImages.size());
+	if (preRotation != 0)
+	{
+		// Everything else renders into the pre-rotation render targets
+		createSurfacePreRotation(std::move(preRotationPlan), surfaceFormat.format);
+	}
 	try {
 		std::transform(swapchainImages.begin(), swapchainImages.end(), std::back_inserter(swapchainImageView),
 				   [&](const vk::Image& img) {
@@ -6475,6 +6486,11 @@ void VkRoot::setupSwapchainImages()
 		};
 		internalCommandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands, vk::PipelineStageFlagBits::eAllCommands,
 			vk::DependencyFlagBits(), nullptr, nullptr, imageMemoryBarriers_DepthStencilImage, vkDynLoader);
+	}
+
+	if (_preRotation.active())
+	{
+		_preRotation.recordInitialLayouts(internalCommandBuffer);
 	}
 
 	internalCommandBuffer.end(vkDynLoader);
@@ -8017,7 +8033,11 @@ void VkRoot::sealDrawCommandBufferForPresent()
 	writeGpuTimingEndIfOpen(drawCmdBuffer);
 	gpuPassTimingFinishFrame();
 
-	if (_screenshotReadback.hasAwaitingRecord() && swapchainColor
+	if (_preRotation.active())
+	{
+		sealPreRotatedFrame(drawCmdBuffer, swapchainColor, frameResources.swapchainImageAcquired);
+	}
+	else if (_screenshotReadback.hasAwaitingRecord() && swapchainColor
 		&& _frameLayoutTracker.swapchainTouchedThisFrame())
 	{
 		ASSERT(currentSwapchainIndex < swapchainImages.size(),
