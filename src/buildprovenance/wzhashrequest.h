@@ -38,13 +38,15 @@
 // Answers a keyed hash request.
 //
 // Request: { "ver": 1, "reqId": "<id>", "nonce": "<base64, 32 bytes>",
-//            "targets": [ { "kind": "exe", "ranges": [[offset, len], ...] } ] }
+//            "targets": [ { "kind": "exe" | "apk", "ranges": [[offset, len], ...] } ] }
+// "exe" is the client's own executable (on Android: libmain.so, wherever it is stored).
+// "apk" (Android only) is the installed base.apk.
 // Response: { "reqId": "<id>", "status": "ok", "answers": ["<base64>", ...] }
 //        or { "reqId": "<id>", "status": "declined" }
 //
-// Only the client's own executable is readable, via HashableFile.
+// Only the client's own executable (and, on Android, its own installed APK) is readable, via HashableFile.
 // A request exceeding the limits below is declined, never partially answered.
-// Ranges must not overlap within a request.
+// Ranges of the same target kind must not overlap within a request.
 // Answered requests are limited by a token bucket, refilled to capacity by hashRequestRateLimitStartEvent.
 // resultFunc is always invoked asynchronously on the main thread.
 

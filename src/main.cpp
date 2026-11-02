@@ -58,6 +58,10 @@
 #  include <errno.h>
 #endif // WZ_OS_WIN
 
+#if defined(__ANDROID__)
+#  include "lib/framework/wzandroid.h"
+#endif
+
 #include "lib/framework/input.h"
 #include "lib/framework/physfs_ext.h"
 #include "lib/framework/wzpaths.h"
@@ -125,6 +129,7 @@
 #include "map.h"
 #include "keybind.h"
 #include "app_lifecycle.h"
+#include "deviceattestation.h"
 #include "random.h"
 #include "gamestate_harness.h"
 #include "urlhelpers.h"
@@ -148,6 +153,7 @@
 #include "buildprovenance/wzbindetails.h"
 #include "buildprovenance/wzbuildinfo.h"
 #include "buildprovenance/wzmanifest.h"
+#include "buildprovenance/wzandroidpkg.h"
 #include "buildprovenance/wzdatacheck.h"
 #include "buildprovenance/wzhashrequest.h"
 #include "3rdparty/gsl_finally.h"
@@ -554,7 +560,12 @@ static void initialize_ConfigDir()
  */
 static void initialize_PhysicsFS(const char *argv_0)
 {
+#if defined(__ANDROID__)
+	(void)argv_0;
+	int result = wzAndroidPHYSFSInit();
+#else
 	int result = PHYSFS_init(argv_0);
+#endif
 
 	if (!result)
 	{
@@ -639,7 +650,14 @@ static void check_Physfs()
  */
 static void scanDataDirs()
 {
-#if !defined(WZ_OS_MAC)
+#if defined(__ANDROID__)
+	// Game data ships inside the APK (see lib/framework/wzandroid.h)
+	if (!PHYSFS_exists("gamedesc.lev"))
+	{
+		registerSearchPath(WZ_ANDROID_APK_ASSETS_PREFIX "data/", 3);
+		rebuildSearchPath(mod_multiplay, true);
+	}
+#elif !defined(WZ_OS_MAC)
 	// Check PREFIX-based paths
 	std::string tmpstr;
 
@@ -2165,7 +2183,11 @@ int realmain(int argc, char *argv[])
 #if defined(__EMSCRIPTEN__)
 	debug_register_callback(debug_callback_emscripten_log, nullptr, nullptr, nullptr);
 #endif
+#if defined(__ANDROID__)
+	debug_register_callback(debug_callback_android_log, nullptr, nullptr, nullptr);
+#else
 	debug_register_callback(debug_callback_stderr, nullptr, nullptr, nullptr);
+#endif
 #if defined(_WIN32) && defined(DEBUG_INSANE)
 	debug_register_callback(debug_callback_win32debug, NULL, NULL, NULL);
 #endif // WZ_OS_WIN && DEBUG_INSANE
@@ -2220,6 +2242,15 @@ int realmain(int argc, char *argv[])
 		return EXIT_FAILURE;
     }
 
+#if defined(__ANDROID__)
+	// Query the installed package once, here on the main thread (JNI), so the cached facts can be
+	// used from any thread later (property providers, BuildInfo)
+	{
+		const auto& androidFacts = wzAndroidInstalledPackageFacts();
+		debug(LOG_WZ, "Android package: %s (installer: %s, scheme: %s)", androidFacts.packageName.c_str(), androidFacts.installingPackage.c_str(), androidFacts.signatureScheme.c_str());
+	}
+#endif
+
 	/*** Initialize URL Request library ***/
 	urlRequestInit();
 
@@ -2239,6 +2270,7 @@ int realmain(int argc, char *argv[])
 		});
 	});
 	netlobby::setHashRequestHandler(answerHashRequest);
+	deviceAttestationInit();
 
 	// find early boot info
 	ParseCLIEarlyResult earlyCommandLineParsingResult = ParseCommandLineEarly(utfargc, utfargv);
@@ -2590,6 +2622,7 @@ int realmain(int argc, char *argv[])
 
 	asyncGetCompatCheckResults(mainProcessCompatCheckResults);
 	WzInfoManager::initialize();
+	initAppLifecycleHandling();
 #if defined(ENABLE_DISCORD)
 	discordRPCInitialize();
 #endif

@@ -613,6 +613,7 @@ Files: data/base/menuscene/*
        lib/netplay/compression_adapter.h
        lib/netplay/connection_address.h
        lib/netplay/connection_poll_group.h
+       lib/netplay/deviceattestation.*
        lib/netplay/error_categories.*
        lib/netplay/gns/gns_connection_address.*
        lib/netplay/gns/gns_connection_poll_group.*
@@ -657,9 +658,13 @@ Files: data/base/menuscene/*
        lib/wzmaplib/src/map_jsonhelpers.*
        lib/wzmaplib/src/map_levparse.*
        lib/wzmaplib/src/map_stats.cpp
+       pkg/buildmanifest_android.cmake.in
+       platforms/android/app/src/main/java/net/wz2100/warzone2100/WZ2100DeviceKey.java
        src/app_lifecycle.*
        src/bloom_pass.*
        src/buildprovenance/*
+       src/buildprovenance/wzandroidpkg.*
+       src/buildprovenance/wzapkinfo.*
        src/cameratrace.*
        src/campaignvideos.*
        src/chip_motion.*
@@ -669,6 +674,7 @@ Files: data/base/menuscene/*
        src/corridor_map.*
        src/corridordump.*
        src/depth_aware_blur.h
+       src/deviceattestation.*
        src/downloads/downloadbackend.h
        src/downloads/downloadmanager.*
        src/downloads/downloads.*
@@ -833,8 +839,10 @@ Files: data/base/menuscene/*
        src/wzjsonhelpers.*
        src/wzphysfszipioprovider.*
        src/wzpropertyproviders.*
+       tests/apkinfo_test.cpp
        tests/chip_motion_test.cpp
        tests/console_test.cpp
+       tests/data/apkinfo/make_fixtures.sh
        tests/downloadmanager_test.cpp
        tests/fragment_mesh_test.cpp
        tests/framepacer_test.cpp
@@ -844,6 +852,7 @@ Files: data/base/menuscene/*
        tests/hud/contract.sh
        tests/hud/geometry.sh
        tests/hud/imgcmp.py
+       tests/deviceattestation_test.cpp
        tests/identity_test.cpp
        tests/insignia_test.cpp
        tests/multilobbyrules_test.cpp

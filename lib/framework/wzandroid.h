@@ -142,6 +142,19 @@ bool wzAndroidNetworkGameServiceStart(uint32_t durationMs, const char *channelNa
 bool wzAndroidNetworkGameServiceActive();
 void wzAndroidNetworkGameServiceStop();
 
+// The device key for device attestation: an ECDSA P-384 key in Android Keystore, in secure hardware
+// (WZ2100DeviceKey.java). Any thread (each call may block, generation for up to seconds).
+// Creates the key `alias` (replacing any), with the attestation challenge. Returns its attestation certificate chain,
+// leaf first, or nullopt if it couldn't be made in secure hardware.
+nonstd::optional<std::vector<std::vector<uint8_t>>> wzAndroidDeviceKeyGenerate(const std::string &alias, const std::vector<uint8_t> &attestationChallenge);
+// ECDSA over the SHA-384 of `message`, ASN.1 DER encoded
+nonstd::optional<std::vector<uint8_t>> wzAndroidDeviceKeySign(const std::string &alias, const std::vector<uint8_t> &message);
+bool wzAndroidDeviceKeyExists(const std::string &alias);
+void wzAndroidDeviceKeyDelete(const std::string &alias);
+// The installed versionCode (-1 if unknown), and Build.FINGERPRINT. Any thread.
+int64_t wzAndroidAppVersionCode();
+std::string wzAndroidBuildFingerprint();
+
 // Holds or releases a Wi-Fi lock that turns Wi-Fi power saving off (WarzoneActivity.setWifiLowLatency)
 void wzAndroidSetWifiLowLatency(bool enabled);
 

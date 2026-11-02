@@ -56,6 +56,18 @@ using nonstd::optional;
 // git "t" is present only for a tagged build, and "m" only if the working copy was modified.
 // exe "p" is how the executable's path was found: "k" (kernel-provided) or "h" (heuristic).
 // If hashing failed, "exe" contains "error" instead of "size"/"hashes".
+// On Android, "exe" describes libmain.so (the bytes of the library, even when it is stored inside
+// base.apk), and an optional "a" block describes the installed package:
+//   "a": {
+//     "pkg": "<package name>",
+//     "sig": { "s": "none|v2|v3|v3.1|v3.2", "c": ["<cert sha256 from the APK signing block>", ...],
+//              "pm": ["<cert sha256 as reported by PackageManager>", ...] },
+//     "inst": { "i": "<installing pkg>", "n": "<initiating pkg>", "o": "<originating pkg>", "u": "<update owner>" },
+//     "spl": ["<split apk file name>", ...],
+//     "libs": ["<native lib loaded from the app's install dir>", ...],
+//     "dex": { "n": <count of classes*.dex>, "d": "<digest of their name/crc/size>" },
+//     "err": "<details, if anything could not be determined>"
+//   }
 
 // Obtain the BuildInfo blob.
 // `resultFunc` is always invoked asynchronously on the main thread.

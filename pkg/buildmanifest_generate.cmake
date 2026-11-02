@@ -21,6 +21,8 @@
 #   WZBM_KEY_ID      - key id (required with WZBM_KEY_FILE / WZBM_KEY_ENV)
 #   WZBM_MACOS_CANONICAL - ON: the exe entry uses the Mach-O canonical hash mode
 #   WZBM_DATA_ARCHIVES   - OFF: the manifest covers only the executable
+#   WZBM_OMIT_ISSUED     - ON: leave out the "issued" timestamp, so the manifest depends only on its inputs
+#                          (for manifests inside a reproducibly built package, ex. the Android APK)
 
 cmake_minimum_required(VERSION 3.16)
 
@@ -145,8 +147,6 @@ foreach(_wz IN LISTS _wz_files)
 	string(APPEND _artifacts ",\n  \"${_wz_escaped}\": { \"sha256\": \"${_wz_hash}\", \"size\": ${_wz_size} }")
 endforeach()
 
-string(TIMESTAMP _issued "%Y-%m-%dT%H:%M:%SZ" UTC)
-
 json_escape(_publisher "${WZBM_PUBLISHER}")
 json_escape(_version "${WZBM_VERSION}")
 json_escape(_commit "${WZBM_COMMIT}")
@@ -176,8 +176,13 @@ if(NOT "${WZBM_ORIGIN}" STREQUAL "")
 endif()
 string(APPEND _manifest " \"platform\": \"${_platform}\",\n")
 string(APPEND _manifest " \"artifacts\": {\n ${_artifacts}\n },\n")
-string(APPEND _manifest " \"attribution\": {\n${_attribution}\n },\n")
-string(APPEND _manifest " \"issued\": \"${_issued}\"\n")
+if(WZBM_OMIT_ISSUED)
+	string(APPEND _manifest " \"attribution\": {\n${_attribution}\n }\n")
+else()
+	string(APPEND _manifest " \"attribution\": {\n${_attribution}\n },\n")
+	string(TIMESTAMP _issued "%Y-%m-%dT%H:%M:%SZ" UTC)
+	string(APPEND _manifest " \"issued\": \"${_issued}\"\n")
+endif()
 string(APPEND _manifest "}")
 
 if(DEFINED WZBM_KEY_FILE OR DEFINED WZBM_KEY_ENV)

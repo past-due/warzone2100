@@ -54,7 +54,17 @@ public:
 		// WZ 4.4.0+
 		CONTAINER_TYPE,
 		// WZ 4.5.0+
-		EMSCRIPTEN_WINDOW_URL
+		EMSCRIPTEN_WINDOW_URL,
+		// Android (empty on other platforms)
+		ANDROID_PACKAGE,
+		ANDROID_SIGNER_SHA256,			// signer cert(s) read from the installed APK's signing block
+		ANDROID_SIGNER_SHA256_PM,		// signer cert(s) as PackageManager reports them
+		ANDROID_SIGNATURE_SCHEME,		// v2 / v3 / v3.1 / v3.2 / none
+		ANDROID_INSTALLER,				// installing package (installer of record)
+		ANDROID_INSTALL_SOURCE,			// installing=..;initiating=..;originating=..;updateOwner=..
+		ANDROID_SPLITS,					// split APK file names
+		ANDROID_NATIVE_LIBS,			// native libraries loaded from the app's install location
+		ANDROID_DEX_DIGEST				// <count>:<digest> of the APK's classes*.dex entries
 	};
 private:
 	std::string GetCurrentEnvironmentPropertyValue(const EnvironmentProperty& property);

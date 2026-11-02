@@ -44,6 +44,7 @@
 #include "lib/ivis_opengl/tex.h"
 #include "lib/ivis_opengl/imd.h"
 #include "lib/ivis_opengl/vectorimage.h"
+#include "lib/netplay/netlobby.h"
 #include "lib/netplay/netplay.h"
 #include "lib/netplay/sync_debug.h" // resetSyncDebug (clear cold-load reconstruction syncDebug)
 #include "lib/sound/audio_id.h"
@@ -1202,6 +1203,7 @@ void systemShutdown()
 	mapBrowserShutdown();
 	WzMapsDatabase::cancelAll(); // its callbacks may still fire, as failures, until urlRequestShutdown()
 	downloadsShutdown(); // before urlRequestShutdown: downloads it stops continue on the next start
+	netlobby::shutdownDeviceAttestation(); // before urlRequestShutdown: its threads make requests
 	urlRequestShutdown(); // MUST come after NETclose(), as hosts need a chance to inform lobby they are gone
 
 	seqReleaseAll();

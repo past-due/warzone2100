@@ -35,6 +35,7 @@ set (SRC
 	"byteorder_funcs_wrapper.cpp"
 	"client_connection.cpp"
 	"connection_provider_registry.cpp"
+	"deviceattestation.cpp"
 	"error_categories.cpp"
 	"ip_helpers.cpp"
 	"listen_socket.cpp"

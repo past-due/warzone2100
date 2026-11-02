@@ -42,6 +42,7 @@
 #include "../titleui/menu/menuwidgets.h"
 #include "../urlhelpers.h"
 #include "../version.h"
+#include "../buildprovenance/wzandroidpkg.h"
 
 #include <algorithm>
 #include <cmath>
@@ -87,6 +88,7 @@ private:
 	MenuText eyebrow{MenuFont::Eyebrow};
 	MenuText title{MenuFont::Title};
 	std::shared_ptr<MenuParagraph> version;
+	std::shared_ptr<MenuParagraph> official; ///< (only in the project's own builds that it can tell apart)
 	std::shared_ptr<MenuButton> site;
 	std::shared_ptr<MenuParagraph> notices;
 	std::shared_ptr<MenuParagraph> terms;
@@ -110,6 +112,12 @@ void AboutCard::initialize(const std::function<WzRect ()> &anchorRect)
 	// (a build's version is long: it wraps)
 	version = MenuParagraph::make(WzString::fromUtf8(version_getFormattedVersionString()), MenuFont::Small, true);
 	attach(version);
+	// On Android: the installed package is the project's, signed with its key
+	if (wzAndroidPackageSignedByProject(wzAndroidInstalledPackageFacts()))
+	{
+		official = MenuParagraph::make(WzString::fromUtf8(_("Official build, signed by the Warzone 2100 Project")), MenuFont::Small, false);
+		attach(official);
+	}
 	site = MenuButton::make(WzString::fromUtf8("wz2100.net"), MenuButtonKind::Ghost, MenuIcon::ExternalLink);
 	site->setOnClick([](MenuControl &) { openURLInBrowser("https://wz2100.net/"); });
 	attach(site);
@@ -158,6 +166,13 @@ void AboutCard::layOut()
 	version->setGeometry(padX, y, innerW, 10);
 	version->setGeometry(padX, y, innerW, version->idealHeight());
 	y += version->height() + gap / 2;
+	if (official)
+	{
+		official->setColour(skin.colors().good);
+		official->setGeometry(padX, y, innerW, 10);
+		official->setGeometry(padX, y, innerW, official->idealHeight());
+		y += official->height() + gap / 2;
+	}
 	const int linkH = std::min(m.buttonHeight, site->idealHeight());
 	site->setGeometry(padX - scaled(8), y, std::min(innerW, site->idealWidth()), linkH);
 	y += linkH + gap;

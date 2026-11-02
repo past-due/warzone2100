@@ -28,6 +28,7 @@
 #include "netlobby.h"
 
 #include "lib/framework/frame.h" // for `ASSERT`
+#include "lib/framework/waitlog.h"
 #include "lib/framework/wzapp.h"
 #include "lib/framework/wzstring_json.h"
 #include "lib/framework/crc.h"
@@ -41,9 +42,16 @@
 #include "lib/widget/verifyprompt.h"
 
 #include "lib/netplay/netplay.h"
+#include "lib/netplay/deviceattestation.h"
 
 #include <string_view>
+#include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <future>
+#include <map>
+#include <mutex>
 #include <limits>
 #include <re2/re2.h>
 
@@ -1080,10 +1088,10 @@ static nlohmann::ordered_json identityKeysJSON(const Identity& identity)
 }
 
 /// [{"a": algorithm, "s": b64 signature}] for each key's signature of \p message
-static nlohmann::ordered_json identitySignaturesJSON(const Identity& identity, const IdentityMessage& message)
+static nlohmann::ordered_json identitySignaturesJSON(const Identity& identity, const std::vector<uint8_t>& message)
 {
 	auto sigs = nlohmann::ordered_json::array();
-	for (const auto& sig : identity.sign(message.bytes()))
+	for (const auto& sig : identity.sign(message))
 	{
 		nlohmann::ordered_json entry = nlohmann::ordered_json::object();
 		entry["a"] = static_cast<uint32_t>(sig.algorithm);
@@ -1091,6 +1099,11 @@ static nlohmann::ordered_json identitySignaturesJSON(const Identity& identity, c
 		sigs.push_back(std::move(entry));
 	}
 	return sigs;
+}
+
+static nlohmann::ordered_json identitySignaturesJSON(const Identity& identity, const IdentityMessage& message)
+{
+	return identitySignaturesJSON(identity, message.bytes());
 }
 
 static std::vector<uint8_t> lobbyNoticesAnswer(const IdentityMessage& message)
@@ -1132,6 +1145,7 @@ public:
 	optional<std::string> gameId;
 	std::string noticesAnswerB64;
 	nlohmann::ordered_json signatures;
+	std::vector<uint8_t> signedMessage;	///< the bytes the identity keys signed
 };
 
 RequestAttestation::RequestAttestation(const WzString& playerName, const Identity& playerIdentity, const std::string& lobbyAddress, optional<std::string> gameId /*= nullopt*/)
@@ -1156,6 +1170,7 @@ RequestAttestation::RequestAttestation(const WzString& playerName, const Identit
 	noticesAnswerB64 = base64Encode(noticesAnswer);
 	message.add(noticesAnswer);
 	signatures = identitySignaturesJSON(playerIdentity, message);
+	signedMessage = message.bytes();
 }
 
 void to_json(nlohmann::ordered_json& j, const RequestAttestation& v)
@@ -1225,6 +1240,8 @@ public:
 	nlohmann::ordered_json signatures;
 	optional<nlohmann::ordered_json> hashResponse;
 	std::string noticesAnswerB64;
+	std::vector<uint8_t> signedMessage;	///< the bytes the identity keys signed
+	optional<nlohmann::ordered_json> dev;
 };
 
 struct SignedHashResponse
@@ -1315,6 +1332,7 @@ LobbyConnectCheckResponse::LobbyConnectCheckResponse(const std::string& gameId, 
 	noticesAnswerB64 = base64Encode(noticesAnswer);
 	message.add(noticesAnswer);
 	signatures = identitySignaturesJSON(playerIdentity, message);
+	signedMessage = message.bytes();
 }
 
 void to_json(nlohmann::ordered_json& j, const LobbyConnectCheckResponse& v)
@@ -1332,9 +1350,19 @@ void to_json(nlohmann::ordered_json& j, const LobbyConnectCheckResponse& v)
 	{
 		j["hashReq"] = v.hashResponse.value();
 	}
+	if (v.dev.has_value())
+	{
+		j["dev"] = v.dev.value();
+	}
 }
 
 // MARK: -
+
+struct DeviceSigner
+{
+	std::string token;
+	std::string alias;
+};
 
 class LobbyServerHostingHandlerImpl: public LobbyServerHostingHandlerProtocol
 {
@@ -1373,7 +1401,7 @@ private:
 
 	void initializeGameListingCreationData(const GameDetails& gameDetails, const HostJoinOptions& joinOptions, const std::vector<ConnectionInfo>& connections);
 
-	bool submitCreateGameListing(const Identity& hostIdentity, const GameDetails& gameDetails, const HostJoinOptions& joinOptions, const std::vector<ConnectionInfo>& connections, optional<nlohmann::ordered_json> buildInfo, optional<std::string> buildManifest);
+	bool submitCreateGameListing(const Identity& hostIdentity, const GameDetails& gameDetails, const HostJoinOptions& joinOptions, const std::vector<ConnectionInfo>& connections, optional<nlohmann::ordered_json> buildInfo, optional<std::string> buildManifest, optional<DeviceSigner> deviceSigner);
 
 	void addConnectionsToGame(const std::vector<ConnectionInfo>& connections);
 
@@ -1431,6 +1459,7 @@ private:
 	HostGameContext hostGameCtx;
 	std::string createMotd;
 	optional<std::unordered_set<HostJoinOptionType>> supportedHostJoinOpts;
+	optional<DeviceSigner> hostDeviceSigner;
 };
 
 static const std::string& getWZUserAgent()
@@ -1463,6 +1492,496 @@ static bool addHostAuthorization(URLDataRequest& request, const HostGameContext&
 	ASSERT_OR_RETURN(false, !hostGameCtx.hostToken.empty(), "Missing HostToken");
 	request.setRequestHeader("Authorization", std::string("HostToken ") + hostGameCtx.hostToken);
 	return true;
+}
+
+// MARK: - Device attestation
+
+DeviceAttestationPlatform::~DeviceAttestationPlatform() { }
+
+#define DEVICE_ENROLLMENTS_VERSION			1
+#define DEVICE_TOKEN_EXPIRY_MARGIN			std::chrono::minutes(5)	// enroll again a little before the token expires
+#define DEVICE_ENROLL_WAIT					std::chrono::seconds(8)	// how long a request waits for an enrollment
+#define DEVICE_LOBBY_RESPONSE_TIMEOUT_MS	20000
+
+struct DeviceEnrollment
+{
+	std::string lobbyAddress;
+	std::string id;				///< the ID's text
+	std::string alias;
+	std::string token;			///< base64
+	int64_t expires = 0;		///< unix seconds
+	std::string deviceState;	///< when enrolled
+};
+
+static void to_json(nlohmann::json& j, const DeviceEnrollment& v)
+{
+	j = nlohmann::json::object();
+	j["lobby"] = v.lobbyAddress;
+	j["id"] = v.id;
+	j["alias"] = v.alias;
+	j["token"] = v.token;
+	j["exp"] = v.expires;
+	j["device"] = v.deviceState;
+}
+
+static void from_json(const nlohmann::json& j, DeviceEnrollment& v)
+{
+	v.lobbyAddress = j.at("lobby").get<std::string>();
+	v.id = j.at("id").get<std::string>();
+	v.alias = j.at("alias").get<std::string>();
+	v.token = j.at("token").get<std::string>();
+	v.expires = j.at("exp").get<int64_t>();
+	v.deviceState = j.at("device").get<std::string>();
+}
+
+static std::mutex deviceAttestationMutex;
+// (Guarded by deviceAttestationMutex)
+static std::shared_ptr<DeviceAttestationPlatform> deviceAttestationPlatform;
+static optional<std::vector<DeviceEnrollment>> deviceEnrollments;	// read from the platform on first use
+static std::map<std::string, std::chrono::steady_clock::time_point> deviceEnrollRetryAfter;
+static std::map<std::string, std::shared_future<optional<DeviceSigner>>> deviceEnrollmentsInProgress;
+
+static std::mutex deviceAttestationThreadsMutex;
+static std::condition_variable deviceAttestationThreadsDone;
+static size_t deviceAttestationThreadsRunning = 0;		// (guarded by deviceAttestationThreadsMutex)
+static std::atomic<bool> deviceAttestationStopping(false);
+
+// Returns false once shutdownDeviceAttestation() was called
+static bool launchDeviceAttestationThread(std::function<void()> func)
+{
+	std::lock_guard<std::mutex> guard(deviceAttestationThreadsMutex);
+	if (deviceAttestationStopping)
+	{
+		return false;
+	}
+	wz::thread([func]() {
+		func();
+		std::lock_guard<std::mutex> doneGuard(deviceAttestationThreadsMutex);
+		--deviceAttestationThreadsRunning;
+		deviceAttestationThreadsDone.notify_all();
+	}).detach();
+	++deviceAttestationThreadsRunning;
+	return true;
+}
+
+void shutdownDeviceAttestation()
+{
+	WaitLog waitLog("the device attestation threads");
+	std::unique_lock<std::mutex> lock(deviceAttestationThreadsMutex);
+	deviceAttestationStopping = true;
+	deviceAttestationThreadsDone.wait(lock, []() { return deviceAttestationThreadsRunning == 0; });
+}
+
+void setDeviceAttestationPlatform(std::shared_ptr<DeviceAttestationPlatform> platform)
+{
+	std::lock_guard<std::mutex> guard(deviceAttestationMutex);
+	deviceAttestationPlatform = std::move(platform);
+	deviceEnrollments.reset();
+}
+
+static std::shared_ptr<DeviceAttestationPlatform> getDeviceAttestationPlatform()
+{
+	std::lock_guard<std::mutex> guard(deviceAttestationMutex);
+	return deviceAttestationPlatform;
+}
+
+static std::string deviceEnrollmentKey(const std::string& lobbyAddress, const std::string& idText)
+{
+	return lobbyAddress + "\n" + idText;
+}
+
+// (Call with deviceAttestationMutex held)
+static std::vector<DeviceEnrollment>& lockedDeviceEnrollments(DeviceAttestationPlatform& platform)
+{
+	if (!deviceEnrollments.has_value())
+	{
+		deviceEnrollments = std::vector<DeviceEnrollment>();
+		auto stored = platform.loadEnrollments();
+		if (stored.has_value() && stored->is_object() && stored->value("v", 0) == DEVICE_ENROLLMENTS_VERSION)
+		{
+			auto it = stored->find("enrollments");
+			if (it != stored->end() && it->is_array())
+			{
+				for (const auto& entry : *it)
+				{
+					try {
+						deviceEnrollments->push_back(entry.get<DeviceEnrollment>());
+					}
+					catch (const std::exception&) {
+						// (skip an entry that isn't well formed)
+					}
+				}
+			}
+		}
+	}
+	return deviceEnrollments.value();
+}
+
+// (Call with deviceAttestationMutex held)
+static void lockedSaveDeviceEnrollments(DeviceAttestationPlatform& platform)
+{
+	nlohmann::json stored = nlohmann::json::object();
+	stored["v"] = DEVICE_ENROLLMENTS_VERSION;
+	stored["enrollments"] = lockedDeviceEnrollments(platform);
+	platform.saveEnrollments(stored);
+}
+
+// (Call with deviceAttestationMutex held)
+static void lockedSetDeviceEnrollment(DeviceAttestationPlatform& platform, const std::string& lobbyAddress, const std::string& idText, optional<DeviceEnrollment> enrollment)
+{
+	auto& enrollments = lockedDeviceEnrollments(platform);
+	enrollments.erase(std::remove_if(enrollments.begin(), enrollments.end(), [&](const DeviceEnrollment& e) {
+		return e.lobbyAddress == lobbyAddress && e.id == idText;
+	}), enrollments.end());
+	if (enrollment.has_value())
+	{
+		enrollments.push_back(std::move(enrollment.value()));
+	}
+	lockedSaveDeviceEnrollments(platform);
+}
+
+struct LobbyJSONResponse
+{
+	long httpStatusCode = 0;
+	nlohmann::json body;
+};
+
+// Worker threads only. Returns nullopt when the lobby couldn't be reached or the game is quitting.
+static optional<LobbyJSONResponse> postToLobbyAndWait(const std::string& url, std::string&& body)
+{
+	if (deviceAttestationStopping)
+	{
+		return nullopt;
+	}
+	URLDataRequest request = buildBaseHostingURLDataRequest();
+	request.setRequestHeader("Referer", "https://github.com/Warzone2100/warzone2100?wz_internal=attest");
+	request.maxDownloadSizeLimit = 64 * 1024;
+	request.url = url;
+	request.connectTimeoutMs = 10000;
+	request.totalTimeoutMs = DEVICE_LOBBY_RESPONSE_TIMEOUT_MS;
+	request.setPost(std::move(body));
+
+	auto promise = std::make_shared<std::promise<optional<LobbyJSONResponse>>>();
+	auto future = promise->get_future();
+	request.onResponse = [promise](const std::string& url, const HTTPResponseDetails& response, const std::shared_ptr<MemoryStruct>& data) -> URLRequestHandlingBehavior {
+		LobbyJSONResponse result;
+		result.httpStatusCode = response.httpStatusCode();
+		try {
+			result.body = nlohmann::json::parse(data->memory, data->memory + data->size);
+		}
+		catch (const std::exception&) {
+			result.body = nlohmann::json();
+		}
+		promise->set_value(std::move(result));
+		return URLRequestHandlingBehavior::Done();
+	};
+	request.onFailure = [promise](const std::string& url, URLRequestFailureType type, std::shared_ptr<HTTPResponseDetails> transferDetails) {
+		promise->set_value(nullopt);
+	};
+	if (urlRequestData(request) == nullptr)
+	{
+		return nullopt;
+	}
+	const auto giveUp = std::chrono::steady_clock::now() + std::chrono::milliseconds(DEVICE_LOBBY_RESPONSE_TIMEOUT_MS + 5000);
+	while (future.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready)
+	{
+		if (deviceAttestationStopping || std::chrono::steady_clock::now() >= giveUp)
+		{
+			return nullopt;
+		}
+	}
+	return future.get();
+}
+
+static std::string lobbyErrorCode(const LobbyJSONResponse& response)
+{
+	if (response.body.is_object())
+	{
+		auto it = response.body.find("code");
+		if (it != response.body.end() && it->is_string())
+		{
+			return it->get<std::string>();
+		}
+	}
+	return std::string();
+}
+
+// NOT_FOUND: the lobby doesn't check devices. DEVICE: this device can't make a key in secure hardware.
+static std::chrono::steady_clock::duration deviceEnrollRetryDelay(const std::string& failure)
+{
+	if (failure == "NOT_FOUND" || failure == "DEVICE")
+	{
+		return std::chrono::hours(24);
+	}
+	if (failure == "INVALID_INPUT")
+	{
+		return std::chrono::hours(6);
+	}
+	return std::chrono::minutes(10);
+}
+
+static bool deviceChainWithinLimits(const std::vector<std::vector<uint8_t>>& chain)
+{
+	if (chain.empty() || chain.size() > DEVICE_ATTESTATION_MAX_CHAIN_LENGTH)
+	{
+		return false;
+	}
+	for (const auto& certificate : chain)
+	{
+		if (certificate.empty() || certificate.size() > DEVICE_ATTESTATION_MAX_CERTIFICATE_BYTES)
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+// Worker threads only. On failure, \p failure is the lobby's error code, "DEVICE" or "NETWORK".
+static optional<DeviceEnrollment> enrollDevice(DeviceAttestationPlatform& platform, const std::string& lobbyAddress, const Identity& identity, std::string& failure)
+{
+	const std::string baseUrl = buildLobbyRequestBaseUrl(lobbyAddress);
+	const std::string idText = identity.idText();
+	const std::string alias = deviceKeyAlias(lobbyAddress, identity.id());
+	for (int attempt = 0; attempt < 2; ++attempt)
+	{
+		nlohmann::ordered_json challengeRequest = nlohmann::ordered_json::object();
+		challengeRequest["id"] = idText;
+		auto challengeResponse = postToLobbyAndWait(baseUrl + "/api/v1/attest/challenge", challengeRequest.dump());
+		if (!challengeResponse.has_value())
+		{
+			failure = "NETWORK";
+			return nullopt;
+		}
+		if (challengeResponse->httpStatusCode != 200 || !challengeResponse->body.is_object())
+		{
+			failure = lobbyErrorCode(challengeResponse.value());
+			return nullopt;
+		}
+		const std::string challengeB64 = challengeResponse->body.value("challenge", std::string());
+		const std::vector<uint8_t> challenge = base64Decode(challengeB64);
+		if (challenge.size() != DEVICE_ATTESTATION_CHALLENGE_BYTES)
+		{
+			failure = "INVALID_INPUT";
+			return nullopt;
+		}
+
+		auto chain = platform.generateKey(alias, deviceAttestationChallenge(challenge, identity.id()));
+		if (!chain.has_value() || !deviceChainWithinLimits(chain.value()))
+		{
+			debug(LOG_LOBBY, "Device attestation: no device key in secure hardware");
+			platform.deleteKey(alias);
+			failure = "DEVICE";
+			return nullopt;
+		}
+		auto subjectPublicKeyInfo = certificateSubjectPublicKeyInfo(chain->front());
+		const auto statement = (subjectPublicKeyInfo.has_value()) ? deviceEnrollStatement(challenge, subjectPublicKeyInfo.value()) : std::vector<uint8_t>();
+		auto deviceSignature = (subjectPublicKeyInfo.has_value()) ? platform.sign(alias, statement) : nullopt;
+		if (!deviceSignature.has_value())
+		{
+			platform.deleteKey(alias);
+			failure = "DEVICE";
+			return nullopt;
+		}
+
+		nlohmann::ordered_json enrollRequest = nlohmann::ordered_json::object();
+		enrollRequest["id"] = idText;
+		enrollRequest["keys"] = identityKeysJSON(identity);
+		enrollRequest["challenge"] = challengeB64;
+		auto chainJSON = nlohmann::ordered_json::array();
+		for (const auto& certificate : chain.value())
+		{
+			chainJSON.push_back(base64Encode(certificate));
+		}
+		enrollRequest["chain"] = std::move(chainJSON);
+		enrollRequest["sigs"] = identitySignaturesJSON(identity, statement);
+		enrollRequest["sigDak"] = base64Encode(deviceSignature.value());
+		auto enrollResponse = postToLobbyAndWait(baseUrl + "/api/v1/attest/enroll", enrollRequest.dump());
+		if (!enrollResponse.has_value())
+		{
+			platform.deleteKey(alias);
+			failure = "NETWORK";
+			return nullopt;
+		}
+		if (enrollResponse->httpStatusCode == 200 && enrollResponse->body.is_object())
+		{
+			DeviceEnrollment enrollment;
+			enrollment.lobbyAddress = lobbyAddress;
+			enrollment.id = idText;
+			enrollment.alias = alias;
+			enrollment.token = enrollResponse->body.value("token", std::string());
+			enrollment.expires = enrollResponse->body.value("exp", static_cast<int64_t>(0));
+			enrollment.deviceState = platform.deviceState();
+			const size_t tokenBytes = base64Decode(enrollment.token).size();
+			if (tokenBytes == 0 || tokenBytes > DEVICE_ATTESTATION_MAX_TOKEN_BYTES || enrollment.expires <= 0)
+			{
+				platform.deleteKey(alias);
+				failure = "INVALID_INPUT";
+				return nullopt;
+			}
+			debug(LOG_LOBBY, "Device attestation: enrolled");
+			return enrollment;
+		}
+		platform.deleteKey(alias);
+		failure = lobbyErrorCode(enrollResponse.value());
+		if (failure != "CHALLENGE_INVALID")
+		{
+			return nullopt;
+		}
+		// (An expired challenge: get a new one, once)
+	}
+	return nullopt;
+}
+
+static bool deviceEnrollmentCurrent(DeviceAttestationPlatform& platform, const DeviceEnrollment& enrollment)
+{
+	const auto expires = std::chrono::system_clock::time_point(std::chrono::seconds(enrollment.expires));
+	return std::chrono::system_clock::now() + DEVICE_TOKEN_EXPIRY_MARGIN < expires
+		&& enrollment.deviceState == platform.deviceState()
+		&& platform.hasKey(enrollment.alias);
+}
+
+// Worker threads only. An enrollment that takes longer than DEVICE_ENROLL_WAIT carries on for the next request.
+static optional<DeviceSigner> deviceSignerForRequest(std::shared_ptr<DeviceAttestationPlatform> platform, const std::string& lobbyAddress, const Identity& identity)
+{
+	const std::string idText = identity.idText();
+	const std::string key = deviceEnrollmentKey(lobbyAddress, idText);
+	optional<DeviceEnrollment> current;
+	{
+		std::lock_guard<std::mutex> guard(deviceAttestationMutex);
+		for (const auto& enrollment : lockedDeviceEnrollments(*platform))
+		{
+			if (enrollment.lobbyAddress == lobbyAddress && enrollment.id == idText)
+			{
+				current = enrollment;
+			}
+		}
+	}
+	if (current.has_value() && deviceEnrollmentCurrent(*platform, current.value()))
+	{
+		return DeviceSigner{current->token, current->alias};
+	}
+
+	std::shared_future<optional<DeviceSigner>> pending;
+	{
+		std::lock_guard<std::mutex> guard(deviceAttestationMutex);
+		auto retryAfter = deviceEnrollRetryAfter.find(key);
+		if (retryAfter != deviceEnrollRetryAfter.end() && std::chrono::steady_clock::now() < retryAfter->second)
+		{
+			return nullopt;
+		}
+		auto inProgress = deviceEnrollmentsInProgress.find(key);
+		if (inProgress != deviceEnrollmentsInProgress.end())
+		{
+			pending = inProgress->second;
+		}
+		else
+		{
+			auto promise = std::make_shared<std::promise<optional<DeviceSigner>>>();
+			pending = promise->get_future().share();
+			const bool launched = launchDeviceAttestationThread([platform, lobbyAddress, identity, idText, key, promise]() {
+				std::string failure;
+				auto enrollment = enrollDevice(*platform, lobbyAddress, identity, failure);
+				optional<DeviceSigner> signer;
+				{
+					std::lock_guard<std::mutex> guard(deviceAttestationMutex);
+					deviceEnrollmentsInProgress.erase(key);
+					if (enrollment.has_value())
+					{
+						signer = DeviceSigner{enrollment->token, enrollment->alias};
+						deviceEnrollRetryAfter.erase(key);
+					}
+					else
+					{
+						debug(LOG_LOBBY, "Device attestation: couldn't enroll (%s)", failure.c_str());
+						deviceEnrollRetryAfter[key] = std::chrono::steady_clock::now() + deviceEnrollRetryDelay(failure);
+					}
+					lockedSetDeviceEnrollment(*platform, lobbyAddress, idText, std::move(enrollment));
+				}
+				promise->set_value(std::move(signer));
+			});
+			if (!launched)
+			{
+				return nullopt;
+			}
+			deviceEnrollmentsInProgress[key] = pending;
+		}
+	}
+	if (pending.wait_for(DEVICE_ENROLL_WAIT) != std::future_status::ready)
+	{
+		debug(LOG_LOBBY, "Device attestation: still enrolling, so this request goes without");
+		return nullopt;
+	}
+	return pending.get();
+}
+
+// Calls \p completion on the main thread, with nullopt when the request goes without
+static void prepareDeviceAttestation(const std::string& lobbyAddress, const Identity& identity, std::function<void(optional<DeviceSigner>)> completion)
+{
+	auto platform = getDeviceAttestationPlatform();
+	if (!platform || !isTrustedLobbyAddress(lobbyAddress) || !identity.hasPrivate() || isOldIdentityId(identity.id()))
+	{
+		completion(nullopt);
+		return;
+	}
+	const bool launched = launchDeviceAttestationThread([platform, lobbyAddress, identity, completion]() {
+		auto signer = deviceSignerForRequest(platform, lobbyAddress, identity);
+		wzAsyncExecOnMainThread([completion, signer]() {
+			completion(signer);
+		});
+	});
+	if (!launched)
+	{
+		completion(nullopt);
+	}
+}
+
+// {"token": ..., "sig": ...}, the token only when \p withToken
+static optional<nlohmann::ordered_json> deviceRequestJSON(const DeviceSigner& signer, const char* tag, const std::vector<uint8_t>& message, bool withToken)
+{
+	auto platform = getDeviceAttestationPlatform();
+	if (!platform)
+	{
+		return nullopt;
+	}
+	auto signature = platform->sign(signer.alias, deviceRequestStatement(tag, message));
+	if (!signature.has_value())
+	{
+		debug(LOG_LOBBY, "Device attestation: the device key couldn't sign");
+		return nullopt;
+	}
+	nlohmann::ordered_json dev = nlohmann::ordered_json::object();
+	if (withToken)
+	{
+		dev["token"] = signer.token;
+	}
+	dev["sig"] = base64Encode(signature.value());
+	return dev;
+}
+
+// "reenroll" and "invalid" mean the next request enrolls again
+static void handleDeviceAttestationStatus(const std::string& lobbyAddress, const std::string& idText, const nlohmann::json& response)
+{
+	if (!response.is_object())
+	{
+		return;
+	}
+	auto dev = response.find("dev");
+	if (dev == response.end() || !dev->is_object())
+	{
+		return;
+	}
+	const std::string status = dev->value("status", std::string());
+	if (status != "reenroll" && status != "invalid")
+	{
+		return;
+	}
+	debug(LOG_LOBBY, "Device attestation: the lobby answered \"%s\", so the device enrolls again", status.c_str());
+	auto platform = getDeviceAttestationPlatform();
+	if (platform)
+	{
+		std::lock_guard<std::mutex> guard(deviceAttestationMutex);
+		lockedSetDeviceEnrollment(*platform, lobbyAddress, idText, nullopt);
+	}
 }
 
 static bool LobbyDeleteGameImpl(const std::string& lobbyServerAddress, HostGameContext hostGameCtx, bool matchStarted)
@@ -1671,18 +2190,25 @@ bool LobbyServerHostingHandlerImpl::createGameListing(const Identity& hostIdenti
 				debug(LOG_LOBBY, "Game listing creation no longer pending (state: %d)", static_cast<int>(strongSelf->state));
 				return;
 			}
-			if (!strongSelf->submitCreateGameListing(hostIdentity, gameDetails, joinOptions, connections, std::move(buildInfo), std::move(buildManifest)))
-			{
-				strongSelf->eventGameListingGone(nullopt, false);
-			}
+			prepareDeviceAttestation(strongSelf->lobbyServerAddress, hostIdentity, [weakSelf, hostIdentity, gameDetails, joinOptions, connections, buildInfo, buildManifest](optional<DeviceSigner> deviceSigner) {
+				auto strongSelf = weakSelf.lock();
+				if (strongSelf == nullptr || strongSelf->state != LobbyListingState::BuildingCreateRequest)
+				{
+					return;
+				}
+				if (!strongSelf->submitCreateGameListing(hostIdentity, gameDetails, joinOptions, connections, buildInfo, buildManifest, deviceSigner))
+				{
+					strongSelf->eventGameListingGone(nullopt, false);
+				}
+			});
 		});
 		return true;
 	}
 
-	return submitCreateGameListing(hostIdentity, gameDetails, joinOptions, connections, nullopt, nullopt);
+	return submitCreateGameListing(hostIdentity, gameDetails, joinOptions, connections, nullopt, nullopt, nullopt);
 }
 
-bool LobbyServerHostingHandlerImpl::submitCreateGameListing(const Identity& hostIdentity, const GameDetails& gameDetails, const HostJoinOptions& joinOptions, const std::vector<ConnectionInfo>& connections, optional<nlohmann::ordered_json> buildInfo, optional<std::string> buildManifest)
+bool LobbyServerHostingHandlerImpl::submitCreateGameListing(const Identity& hostIdentity, const GameDetails& gameDetails, const HostJoinOptions& joinOptions, const std::vector<ConnectionInfo>& connections, optional<nlohmann::ordered_json> buildInfo, optional<std::string> buildManifest, optional<DeviceSigner> deviceSigner)
 {
 	auto request = buildBaseHostingURLDataRequest();
 	request.url = buildLobbyRequestBaseUrl(lobbyServerAddress) + "/api/v1/game";
@@ -1692,10 +2218,22 @@ bool LobbyServerHostingHandlerImpl::submitCreateGameListing(const Identity& host
 	ASSERT_OR_RETURN(false, hostCreateGameInfo.is_object(), "Not an object?");
 	hostCreateGameInfo["joinopts"] = joinOptions;
 
+	hostDeviceSigner.reset();
+	bool sentDevice = false;
 	if (trustedLobbyServerAddress)
 	{
-		auto attestation = nlohmann::ordered_json(RequestAttestation(gameDetails.host.name, hostIdentity, lobbyServerAddress, nullopt));
-		hostCreateGameInfo["attest"] = attestation;
+		RequestAttestation attestation(gameDetails.host.name, hostIdentity, lobbyServerAddress, nullopt);
+		hostCreateGameInfo["attest"] = nlohmann::ordered_json(attestation);
+		if (deviceSigner.has_value())
+		{
+			auto dev = deviceRequestJSON(deviceSigner.value(), DEVICE_ATTESTATION_TAG_HOST, attestation.signedMessage, true);
+			if (dev.has_value())
+			{
+				hostCreateGameInfo["dev"] = std::move(dev.value());
+				hostDeviceSigner = deviceSigner;
+				sentDevice = true;
+			}
+		}
 		if (buildInfo.has_value())
 		{
 			hostCreateGameInfo["build"] = std::move(buildInfo.value());
@@ -1714,9 +2252,14 @@ bool LobbyServerHostingHandlerImpl::submitCreateGameListing(const Identity& host
 
 	std::weak_ptr<LobbyServerHostingHandlerImpl> weakSelf = std::static_pointer_cast<LobbyServerHostingHandlerImpl>(shared_from_this());
 	std::string lobbyServerAddressCopy = lobbyServerAddress;
-	request.onResponse = buildHostingAPIResponseHandler({200, 201, 202}, [weakSelf, connections, lobbyServerAddressCopy] (const std::string &url, long httpStatusCode, const nlohmann::json &&jsonData) {
+	std::string hostIdText = (sentDevice) ? hostIdentity.idText() : std::string();
+	request.onResponse = buildHostingAPIResponseHandler({200, 201, 202}, [weakSelf, connections, lobbyServerAddressCopy, hostIdText] (const std::string &url, long httpStatusCode, const nlohmann::json &&jsonData) {
 		// handle only accepted response codes (called on main thread)
 		WrappedCreateGameResponse resp = jsonData.get<WrappedCreateGameResponse>();
+		if (!hostIdText.empty())
+		{
+			handleDeviceAttestationStatus(lobbyServerAddressCopy, hostIdText, jsonData);
+		}
 
 		auto strongSelf = weakSelf.lock();
 		if (strongSelf == nullptr)
@@ -1808,15 +2351,23 @@ LobbyServerHostingHandlerImpl::LobbyConnectionCheckResult LobbyServerHostingHand
 		// The reply signs the hash response, so it's made once the hash response is ready
 		result.cancelFlag = std::make_shared<std::atomic<bool>>(false);
 		hashRequestHandler(request.hashRequest.value(), result.cancelFlag,
-			[responsePromise, gameId = hostGameCtx.gameId, playerName, playerIdentity, challenge = request.challenge, dumpResponse](nlohmann::ordered_json hashResponse) {
-				auto responseJson = nlohmann::ordered_json(LobbyConnectCheckResponse(gameId, playerName, playerIdentity, challenge, std::move(hashResponse)));
-				responsePromise->set_value(dumpResponse(responseJson));
+			[responsePromise, gameId = hostGameCtx.gameId, playerName, playerIdentity, challenge = request.challenge, dumpResponse, deviceSigner = hostDeviceSigner](nlohmann::ordered_json hashResponse) {
+				LobbyConnectCheckResponse response(gameId, playerName, playerIdentity, challenge, std::move(hashResponse));
+				if (deviceSigner.has_value())
+				{
+					response.dev = deviceRequestJSON(deviceSigner.value(), DEVICE_ATTESTATION_TAG_CONNECT_CHECK, response.signedMessage, false);
+				}
+				responsePromise->set_value(dumpResponse(nlohmann::ordered_json(response)));
 			});
 	}
 	else
 	{
-		auto responseJson = nlohmann::ordered_json(LobbyConnectCheckResponse(hostGameCtx.gameId, playerName, playerIdentity, request.challenge, nullopt));
-		responsePromise->set_value(dumpResponse(responseJson));
+		LobbyConnectCheckResponse response(hostGameCtx.gameId, playerName, playerIdentity, request.challenge, nullopt);
+		if (hostDeviceSigner.has_value())
+		{
+			response.dev = deviceRequestJSON(hostDeviceSigner.value(), DEVICE_ATTESTATION_TAG_CONNECT_CHECK, response.signedMessage, false);
+		}
+		responsePromise->set_value(dumpResponse(nlohmann::ordered_json(response)));
 	}
 
 	return result;
@@ -2793,7 +3344,7 @@ void PendingJoinRequestData::DispatchResultsIfReady()
 	}
 }
 
-static bool RequestJoinDetailsImpl(const std::string& lobbyServerAddress, const std::string& lobbyGameId, const WzString& playerName, const Identity& playerIdentity, bool asSpectator, RequestJoinResultHandlerFunc resultHandler, optional<IPVersion> optIpVersion, std::shared_ptr<LobbyErrorResolutionData> errorResolution, optional<nlohmann::ordered_json> buildInfo, optional<std::string> buildManifest)
+static bool RequestJoinDetailsImpl(const std::string& lobbyServerAddress, const std::string& lobbyGameId, const WzString& playerName, const Identity& playerIdentity, bool asSpectator, RequestJoinResultHandlerFunc resultHandler, optional<IPVersion> optIpVersion, std::shared_ptr<LobbyErrorResolutionData> errorResolution, optional<nlohmann::ordered_json> buildInfo, optional<std::string> buildManifest, optional<DeviceSigner> deviceSigner)
 {
 	URLDataRequest baseRequest;
 
@@ -2818,11 +3369,22 @@ static bool RequestJoinDetailsImpl(const std::string& lobbyServerAddress, const 
 	// construct request body, and setPost
 	nlohmann::ordered_json requestBody = nlohmann::ordered_json::object();
 	requestBody["asSpec"] = asSpectator;
+	bool sentDevice = false;
 	if (isTrustedLobbyAddress(lobbyServerAddress))
 	{
-		auto attestation = nlohmann::ordered_json(RequestAttestation(playerName, playerIdentity, lobbyServerAddress, lobbyGameId));
-		ASSERT_OR_RETURN(false, attestation.is_object(), "Not an object?");
-		requestBody["attest"] = attestation;
+		RequestAttestation attestation(playerName, playerIdentity, lobbyServerAddress, lobbyGameId);
+		auto attestationJSON = nlohmann::ordered_json(attestation);
+		ASSERT_OR_RETURN(false, attestationJSON.is_object(), "Not an object?");
+		requestBody["attest"] = std::move(attestationJSON);
+		if (deviceSigner.has_value())
+		{
+			auto dev = deviceRequestJSON(deviceSigner.value(), DEVICE_ATTESTATION_TAG_JOIN, attestation.signedMessage, true);
+			if (dev.has_value())
+			{
+				requestBody["dev"] = std::move(dev.value());
+				sentDevice = true;
+			}
+		}
 		if (buildInfo.has_value())
 		{
 			requestBody["build"] = std::move(buildInfo.value());
@@ -2862,8 +3424,9 @@ static bool RequestJoinDetailsImpl(const std::string& lobbyServerAddress, const 
 
 	auto sharedPendingData = std::make_shared<PendingJoinRequestData>(requestIPVersions, resultHandler);
 
-	auto buildResponseHandler = [sharedPendingData](IPVersion ipVersion) {
-		return [sharedPendingData, ipVersion](const std::string& url, const HTTPResponseDetails& responseDetails, const std::shared_ptr<MemoryStruct>& data) -> URLRequestHandlingBehavior
+	const std::string deviceIdText = (sentDevice) ? playerIdentity.idText() : std::string();
+	auto buildResponseHandler = [sharedPendingData, lobbyServerAddress, deviceIdText](IPVersion ipVersion) {
+		return [sharedPendingData, ipVersion, lobbyServerAddress, deviceIdText](const std::string& url, const HTTPResponseDetails& responseDetails, const std::shared_ptr<MemoryStruct>& data) -> URLRequestHandlingBehavior
 		{
 			long httpStatusCode = responseDetails.httpStatusCode();
 
@@ -2879,6 +3442,10 @@ static bool RequestJoinDetailsImpl(const std::string& lobbyServerAddress, const 
 
 			if (httpStatusCode == 200)
 			{
+				if (!deviceIdText.empty())
+				{
+					handleDeviceAttestationStatus(lobbyServerAddress, deviceIdText, jsonData);
+				}
 				sharedPendingData->HandleResponseSuccess(ipVersion, std::move(jsonData));
 			}
 			else
@@ -2920,11 +3487,13 @@ bool RequestJoinDetails(const std::string& lobbyServerAddress, const std::string
 	if (isTrustedLobbyAddress(lobbyServerAddress) && buildInfoProvider)
 	{
 		buildInfoProvider([lobbyServerAddress, lobbyGameId, playerName, playerIdentity, asSpectator, resultHandler, optIpVersion, errorResolution](optional<nlohmann::ordered_json> buildInfo, optional<std::string> buildManifest) {
-			RequestJoinDetailsImpl(lobbyServerAddress, lobbyGameId, playerName, playerIdentity, asSpectator, resultHandler, optIpVersion, errorResolution, std::move(buildInfo), std::move(buildManifest));
+			prepareDeviceAttestation(lobbyServerAddress, playerIdentity, [lobbyServerAddress, lobbyGameId, playerName, playerIdentity, asSpectator, resultHandler, optIpVersion, errorResolution, buildInfo, buildManifest](optional<DeviceSigner> deviceSigner) {
+				RequestJoinDetailsImpl(lobbyServerAddress, lobbyGameId, playerName, playerIdentity, asSpectator, resultHandler, optIpVersion, errorResolution, buildInfo, buildManifest, deviceSigner);
+			});
 		});
 		return true;
 	}
-	return RequestJoinDetailsImpl(lobbyServerAddress, lobbyGameId, playerName, playerIdentity, asSpectator, resultHandler, optIpVersion, errorResolution, nullopt, nullopt);
+	return RequestJoinDetailsImpl(lobbyServerAddress, lobbyGameId, playerName, playerIdentity, asSpectator, resultHandler, optIpVersion, errorResolution, nullopt, nullopt, nullopt);
 }
 
 } // namespace netlobby

@@ -27,6 +27,7 @@
 
 #include "wzbuildinfo.h"
 #include "wzbindetails.h"
+#include "wzandroidpkg.h"
 
 #include "lib/framework/frame.h"
 
@@ -96,6 +97,13 @@ nlohmann::ordered_json assembleBuildInfo(const ExeDetails& exeDetails)
 		exe["error"] = exeDetails.errorDetails;
 	}
 	info["exe"] = std::move(exe);
+
+	// Android: installed-package facts (see wzandroidpkg.h)
+	nlohmann::ordered_json android = wzAndroidBuildInfoBlock();
+	if (!android.is_null())
+	{
+		info["a"] = std::move(android);
+	}
 
 	return info;
 }

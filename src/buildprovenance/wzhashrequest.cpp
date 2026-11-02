@@ -36,6 +36,7 @@
 #include <algorithm>
 #include <chrono>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <utility>
 
@@ -113,6 +114,22 @@ std::string base64Encode(const uint8_t* data, size_t len)
 
 // Parses and validates against the hard limits. On failure returns false,
 // with echoId set when a well-formed reqId was at least present.
+// "exe": the game's own executable (on Android: libmain.so). "apk": the installed base.apk (Android only).
+bool isSupportedTargetKind(const std::string& kind)
+{
+	if (kind == "exe")
+	{
+		return true;
+	}
+#if defined(__ANDROID__)
+	if (kind == "apk")
+	{
+		return true;
+	}
+#endif
+	return false;
+}
+
 bool parseAndValidate(const nlohmann::json& hashRequest, HashRequestTask& output, std::string& echoId)
 {
 	if (!hashRequest.is_object())
@@ -160,7 +177,7 @@ bool parseAndValidate(const nlohmann::json& hashRequest, HashRequestTask& output
 		{
 			ParsedTarget target;
 			target.kind = targetJson.value("kind", std::string());
-			if (target.kind != "exe")
+			if (!isSupportedTargetKind(target.kind))
 			{
 				return false;
 			}
@@ -190,20 +207,25 @@ bool parseAndValidate(const nlohmann::json& hashRequest, HashRequestTask& output
 			targets.push_back(std::move(target));
 		}
 
-		// Ranges must not overlap (all targets address the same file)
-		std::vector<wzkeyedhash::Range> allRanges;
+		// Ranges must not overlap within a file (targets of the same kind address the same file)
+		std::map<std::string, std::vector<wzkeyedhash::Range>> rangesByKind;
 		for (const auto& target : targets)
 		{
-			allRanges.insert(allRanges.end(), target.ranges.begin(), target.ranges.end());
+			auto& kindRanges = rangesByKind[target.kind];
+			kindRanges.insert(kindRanges.end(), target.ranges.begin(), target.ranges.end());
 		}
-		std::sort(allRanges.begin(), allRanges.end(), [](const wzkeyedhash::Range& a, const wzkeyedhash::Range& b) {
-			return a.offset < b.offset;
-		});
-		for (size_t i = 1; i < allRanges.size(); ++i)
+		for (auto& kindRanges : rangesByKind)
 		{
-			if (allRanges[i - 1].offset + allRanges[i - 1].len > allRanges[i].offset)
+			auto& allRanges = kindRanges.second;
+			std::sort(allRanges.begin(), allRanges.end(), [](const wzkeyedhash::Range& a, const wzkeyedhash::Range& b) {
+				return a.offset < b.offset;
+			});
+			for (size_t i = 1; i < allRanges.size(); ++i)
 			{
-				return false;
+				if (allRanges[i - 1].offset + allRanges[i - 1].len > allRanges[i].offset)
+				{
+					return false;
+				}
 			}
 		}
 
@@ -220,10 +242,17 @@ bool parseAndValidate(const nlohmann::json& hashRequest, HashRequestTask& output
 // Hash request worker thread
 nlohmann::ordered_json computeResponse(const HashRequestTask& task)
 {
-	optional<HashableFile> exe = HashableFile::ownExecutable();
-	if (!exe.has_value())
+	std::map<std::string, optional<HashableFile>> files;
+	for (const auto& target : task.targets)
 	{
-		return declinedResponse(task.requestId);
+		if (files.count(target.kind) == 0)
+		{
+			files[target.kind] = (target.kind == "apk") ? HashableFile::ownInstalledApk() : HashableFile::ownExecutable();
+		}
+		if (!files[target.kind].has_value())
+		{
+			return declinedResponse(task.requestId);
+		}
 	}
 	const std::atomic<bool>* stopFlag = (task.cancelFlag) ? task.cancelFlag.get() : &stopRequested;
 	std::vector<std::string> answers;
@@ -234,7 +263,7 @@ nlohmann::ordered_json computeResponse(const HashRequestTask& task)
 			return declinedResponse(task.requestId);
 		}
 		const auto& target = task.targets[i];
-		auto answer = exe.value().keyedHash(task.nonce, task.requestId, static_cast<uint32_t>(i),
+		auto answer = files[target.kind].value().keyedHash(task.nonce, task.requestId, static_cast<uint32_t>(i),
 											  target.kind, target.ranges, stopFlag);
 		if (!answer.has_value())
 		{

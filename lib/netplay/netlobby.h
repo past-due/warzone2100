@@ -369,6 +369,29 @@ void setBuildInfoProvider(std::function<void(BuildInfoCompletionFunc)> provider)
 typedef std::function<void(nlohmann::ordered_json hashResponse)> HashResponseFunc;
 void setHashRequestHandler(std::function<void(const nlohmann::json& hashRequest, std::shared_ptr<std::atomic<bool>> cancelFlag, HashResponseFunc completion)> handler);
 
+// MARK: - Device attestation
+
+// NOTE: May be called from any thread
+class DeviceAttestationPlatform
+{
+public:
+	virtual ~DeviceAttestationPlatform();
+	// Changes when the app or the OS is updated
+	virtual std::string deviceState() = 0;
+	// Replaces any key with the same alias. Returns its attestation certificate chain, leaf first.
+	virtual optional<std::vector<std::vector<uint8_t>>> generateKey(const std::string& alias, const std::vector<uint8_t>& attestationChallenge) = 0;
+	virtual bool hasKey(const std::string& alias) = 0;
+	virtual void deleteKey(const std::string& alias) = 0;
+	virtual optional<std::vector<uint8_t>> sign(const std::string& alias, const std::vector<uint8_t>& message) = 0;
+	virtual optional<nlohmann::json> loadEnrollments() = 0;
+	virtual void saveEnrollments(const nlohmann::json& enrollments) = 0;
+};
+
+void setDeviceAttestationPlatform(std::shared_ptr<DeviceAttestationPlatform> platform);
+
+// Call before urlRequestShutdown() and PHYSFS_deinit()
+void shutdownDeviceAttestation();
+
 // MARK: - Enumerating game listings
 
 struct GameListing

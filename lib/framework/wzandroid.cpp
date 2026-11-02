@@ -570,6 +570,156 @@ void wzAndroidNetworkGameServiceStop()
 	});
 }
 
+// MARK: - Device key (WarzoneActivity.deviceKey*, WZ2100DeviceKey.java)
+
+// (These run on worker threads, where local references aren't freed until the thread ends: each is deleted.)
+
+static jbyteArray newByteArray(JNIEnv *env, const std::vector<uint8_t> &bytes)
+{
+	jbyteArray array = env->NewByteArray(static_cast<jsize>(bytes.size()));
+	if (array != nullptr && !bytes.empty())
+	{
+		env->SetByteArrayRegion(array, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<const jbyte *>(bytes.data()));
+	}
+	return array;
+}
+
+static std::vector<uint8_t> byteArrayBytes(JNIEnv *env, jbyteArray array)
+{
+	std::vector<uint8_t> bytes(static_cast<size_t>(env->GetArrayLength(array)));
+	if (!bytes.empty())
+	{
+		env->GetByteArrayRegion(array, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<jbyte *>(bytes.data()));
+	}
+	return bytes;
+}
+
+nonstd::optional<std::vector<std::vector<uint8_t>>> wzAndroidDeviceKeyGenerate(const std::string &alias, const std::vector<uint8_t> &attestationChallenge)
+{
+	typedef nonstd::optional<std::vector<std::vector<uint8_t>>> Result;
+	return withActivity<Result>(nonstd::nullopt, [&](JNIEnv *env, jobject activity, jclass cls) -> Result {
+		jmethodID method = env->GetMethodID(cls, "deviceKeyGenerate", "(Ljava/lang/String;[B)[[B");
+		if (method == nullptr || env->ExceptionCheck())
+		{
+			return nonstd::nullopt;
+		}
+		jstring jAlias = env->NewStringUTF(alias.c_str());
+		jbyteArray jChallenge = newByteArray(env, attestationChallenge);
+		auto chain = static_cast<jobjectArray>(env->CallObjectMethod(activity, method, jAlias, jChallenge));
+		env->DeleteLocalRef(jAlias);
+		env->DeleteLocalRef(jChallenge);
+		if (chain == nullptr || env->ExceptionCheck())
+		{
+			return nonstd::nullopt;
+		}
+		std::vector<std::vector<uint8_t>> certificates;
+		const jsize count = env->GetArrayLength(chain);
+		for (jsize i = 0; i < count; ++i)
+		{
+			auto certificate = static_cast<jbyteArray>(env->GetObjectArrayElement(chain, i));
+			if (certificate != nullptr)
+			{
+				certificates.push_back(byteArrayBytes(env, certificate));
+				env->DeleteLocalRef(certificate);
+			}
+		}
+		env->DeleteLocalRef(chain);
+		return certificates;
+	});
+}
+
+nonstd::optional<std::vector<uint8_t>> wzAndroidDeviceKeySign(const std::string &alias, const std::vector<uint8_t> &message)
+{
+	typedef nonstd::optional<std::vector<uint8_t>> Result;
+	return withActivity<Result>(nonstd::nullopt, [&](JNIEnv *env, jobject activity, jclass cls) -> Result {
+		jmethodID method = env->GetMethodID(cls, "deviceKeySign", "(Ljava/lang/String;[B)[B");
+		if (method == nullptr || env->ExceptionCheck())
+		{
+			return nonstd::nullopt;
+		}
+		jstring jAlias = env->NewStringUTF(alias.c_str());
+		jbyteArray jMessage = newByteArray(env, message);
+		auto signature = static_cast<jbyteArray>(env->CallObjectMethod(activity, method, jAlias, jMessage));
+		env->DeleteLocalRef(jAlias);
+		env->DeleteLocalRef(jMessage);
+		if (signature == nullptr || env->ExceptionCheck())
+		{
+			return nonstd::nullopt;
+		}
+		std::vector<uint8_t> bytes = byteArrayBytes(env, signature);
+		env->DeleteLocalRef(signature);
+		return bytes;
+	});
+}
+
+bool wzAndroidDeviceKeyExists(const std::string &alias)
+{
+	return withActivity<bool>(false, [&](JNIEnv *env, jobject activity, jclass cls) -> bool {
+		jmethodID method = env->GetMethodID(cls, "deviceKeyExists", "(Ljava/lang/String;)Z");
+		if (method == nullptr || env->ExceptionCheck())
+		{
+			return false;
+		}
+		jstring jAlias = env->NewStringUTF(alias.c_str());
+		bool exists = env->CallBooleanMethod(activity, method, jAlias) == JNI_TRUE;
+		env->DeleteLocalRef(jAlias);
+		return exists;
+	});
+}
+
+void wzAndroidDeviceKeyDelete(const std::string &alias)
+{
+	withActivity<bool>(false, [&](JNIEnv *env, jobject activity, jclass cls) -> bool {
+		jmethodID method = env->GetMethodID(cls, "deviceKeyDelete", "(Ljava/lang/String;)V");
+		if (method != nullptr && !env->ExceptionCheck())
+		{
+			jstring jAlias = env->NewStringUTF(alias.c_str());
+			env->CallVoidMethod(activity, method, jAlias);
+			env->DeleteLocalRef(jAlias);
+		}
+		return true;
+	});
+}
+
+int64_t wzAndroidAppVersionCode()
+{
+	return withActivity<int64_t>(-1, [](JNIEnv *env, jobject activity, jclass cls) -> int64_t {
+		jmethodID method = env->GetMethodID(cls, "appVersionCode", "()J");
+		if (method == nullptr || env->ExceptionCheck())
+		{
+			return -1;
+		}
+		return static_cast<int64_t>(env->CallLongMethod(activity, method));
+	});
+}
+
+std::string wzAndroidBuildFingerprint()
+{
+	return withActivity<std::string>(std::string(), [](JNIEnv *env, jobject activity, jclass cls) -> std::string {
+		jmethodID method = env->GetMethodID(cls, "buildFingerprint", "()Ljava/lang/String;");
+		if (method == nullptr || env->ExceptionCheck())
+		{
+			return std::string();
+		}
+		auto fingerprint = static_cast<jstring>(env->CallObjectMethod(activity, method));
+		std::string result;
+		if (fingerprint != nullptr && !env->ExceptionCheck())
+		{
+			const char *chars = env->GetStringUTFChars(fingerprint, nullptr);
+			if (chars != nullptr)
+			{
+				result = chars;
+				env->ReleaseStringUTFChars(fingerprint, chars);
+			}
+		}
+		if (fingerprint != nullptr)
+		{
+			env->DeleteLocalRef(fingerprint);
+		}
+		return result;
+	});
+}
+
 // MARK: - Wi-Fi
 
 void wzAndroidSetWifiLowLatency(bool enabled)

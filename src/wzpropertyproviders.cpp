@@ -41,6 +41,7 @@
 #include "activity.h"
 
 #include <LaunchInfo.h>
+#include "buildprovenance/wzandroidpkg.h"
 
 #ifndef PACKAGE_DISTRIBUTOR
 # define PACKAGE_DISTRIBUTOR "UNKNOWN"
@@ -265,9 +266,16 @@ static std::string GetCurrentBuildPropertyValue(const BuildProperty& property)
 		case BP::PLATFORM:
 			return wzGetPlatform().toUtf8();
 		case BP::PARENTPROCESS:
+#if defined(__ANDROID__)
+			return ""; // always the zygote on Android - carries no information
+#else
 			return LaunchInfo::getParentImageName().fullPath();
+#endif
 		case BP::ANCESTORS:
 		{
+#if defined(__ANDROID__)
+			return ""; // always the zygote / init chain on Android
+#else
 			auto ancestors = LaunchInfo::getAncestorProcesses();
 			std::string ancestorsStr;
 			for (const auto& ancestor : ancestors)
@@ -278,6 +286,7 @@ static std::string GetCurrentBuildPropertyValue(const BuildProperty& property)
 				ancestorsStr += "\"";
 			}
 			return ancestorsStr;
+#endif
 		}
 		case BP::WIN_PACKAGE_FULLNAME:
 #if defined(WZ_OS_WIN)
@@ -332,7 +341,17 @@ static const std::unordered_map<std::string, EnvironmentPropertyProvider::Enviro
 	// WZ 4.4.0+
 	{"CONTAINER_TYPE", EnvironmentPropertyProvider::EnvironmentProperty::CONTAINER_TYPE},
 	// WZ 4.5.0+
-	{"EMSCRIPTEN_WINDOW_URL", EnvironmentPropertyProvider::EnvironmentProperty::EMSCRIPTEN_WINDOW_URL}
+	{"EMSCRIPTEN_WINDOW_URL", EnvironmentPropertyProvider::EnvironmentProperty::EMSCRIPTEN_WINDOW_URL},
+	// Android
+	{"ANDROID_PACKAGE", EnvironmentPropertyProvider::EnvironmentProperty::ANDROID_PACKAGE},
+	{"ANDROID_SIGNER_SHA256", EnvironmentPropertyProvider::EnvironmentProperty::ANDROID_SIGNER_SHA256},
+	{"ANDROID_SIGNER_SHA256_PM", EnvironmentPropertyProvider::EnvironmentProperty::ANDROID_SIGNER_SHA256_PM},
+	{"ANDROID_SIGNATURE_SCHEME", EnvironmentPropertyProvider::EnvironmentProperty::ANDROID_SIGNATURE_SCHEME},
+	{"ANDROID_INSTALLER", EnvironmentPropertyProvider::EnvironmentProperty::ANDROID_INSTALLER},
+	{"ANDROID_INSTALL_SOURCE", EnvironmentPropertyProvider::EnvironmentProperty::ANDROID_INSTALL_SOURCE},
+	{"ANDROID_SPLITS", EnvironmentPropertyProvider::EnvironmentProperty::ANDROID_SPLITS},
+	{"ANDROID_NATIVE_LIBS", EnvironmentPropertyProvider::EnvironmentProperty::ANDROID_NATIVE_LIBS},
+	{"ANDROID_DEX_DIGEST", EnvironmentPropertyProvider::EnvironmentProperty::ANDROID_DEX_DIGEST}
 };
 
 #if defined(WZ_OS_WIN)
@@ -570,6 +589,40 @@ std::string GetEnvironmentVariableNames()
 	return result;
 }
 
+#if defined(__ANDROID__)
+static std::string joinStrings(const std::vector<std::string>& values, const char* separator)
+{
+	std::string result;
+	for (const auto& value : values)
+	{
+		if (!result.empty()) { result += separator; }
+		result += value;
+	}
+	return result;
+}
+
+static std::string GetAndroidPropertyValue(const EnvironmentPropertyProvider::EnvironmentProperty& property)
+{
+	using EP = EnvironmentPropertyProvider::EnvironmentProperty;
+	const auto& facts = wzAndroidInstalledPackageFacts();
+	switch (property)
+	{
+		case EP::ANDROID_PACKAGE: return facts.packageName;
+		case EP::ANDROID_SIGNER_SHA256: return joinStrings(facts.apkSignerCertSha256, ",");
+		case EP::ANDROID_SIGNER_SHA256_PM: return joinStrings(facts.pmSignerCertSha256, ",");
+		case EP::ANDROID_SIGNATURE_SCHEME: return facts.signatureScheme;
+		case EP::ANDROID_INSTALLER: return facts.installingPackage;
+		case EP::ANDROID_INSTALL_SOURCE:
+			return "installing=" + facts.installingPackage + ";initiating=" + facts.initiatingPackage
+				+ ";originating=" + facts.originatingPackage + ";updateOwner=" + facts.updateOwnerPackage;
+		case EP::ANDROID_SPLITS: return joinStrings(facts.splitNames, ",");
+		case EP::ANDROID_NATIVE_LIBS: return joinStrings(facts.nativeLibs, ",");
+		case EP::ANDROID_DEX_DIGEST: return std::to_string(facts.dexCount) + ":" + facts.dexDigest;
+		default: return "";
+	}
+}
+#endif
+
 std::string EnvironmentPropertyProvider::GetCurrentEnvironmentPropertyValue(const EnvironmentProperty& property)
 {
 	using EP = EnvironmentProperty;
@@ -649,6 +702,20 @@ std::string EnvironmentPropertyProvider::GetCurrentEnvironmentPropertyValue(cons
 		case EP::EMSCRIPTEN_WINDOW_URL:
 #if defined(__EMSCRIPTEN__)
 			return WZ_GetEmscriptenWindowLocationURL();
+#else
+			return "";
+#endif
+		case EP::ANDROID_PACKAGE:
+		case EP::ANDROID_SIGNER_SHA256:
+		case EP::ANDROID_SIGNER_SHA256_PM:
+		case EP::ANDROID_SIGNATURE_SCHEME:
+		case EP::ANDROID_INSTALLER:
+		case EP::ANDROID_INSTALL_SOURCE:
+		case EP::ANDROID_SPLITS:
+		case EP::ANDROID_NATIVE_LIBS:
+		case EP::ANDROID_DEX_DIGEST:
+#if defined(__ANDROID__)
+			return GetAndroidPropertyValue(property);
 #else
 			return "";
 #endif

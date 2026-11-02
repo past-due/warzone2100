@@ -64,6 +64,9 @@ public:
 	// Returns nullopt when the platform provides no way to locate it.
 	static optional<HashableFile> ownExecutable();
 
+	// Android: the app's own installed base.apk (nullopt elsewhere, or if it cannot be located).
+	static optional<HashableFile> ownInstalledApk();
+
 	// A data archive currently mounted in the PhysFS search path.
 	// Returns nullopt if realPath is not a mounted search path entry.
 	static optional<HashableFile> mountedDataArchive(const std::string& realPath);
@@ -86,6 +89,14 @@ public:
 		const std::atomic<bool>* stopFlag = nullptr) const;
 
 private:
+	// A byte range of the file that is hashed as if it were the whole file
+	struct Window
+	{
+		uint64_t offset = 0;
+		uint64_t length = 0;
+	};
+
+
 	HashableFile(std::string displayPath, bool openViaProcSelfExe, PathConfidence confidence)
 	: m_displayPath(std::move(displayPath))
 	, m_openViaProcSelfExe(openViaProcSelfExe)
@@ -98,4 +109,6 @@ private:
 	// (a binary replaced on disk mid-run still hashes the running image)
 	bool m_openViaProcSelfExe = false;
 	PathConfidence m_confidence = PathConfidence::KernelAuthoritative;
+	// Android: libmain.so stored uncompressed inside base.apk
+	optional<Window> m_window;
 };
