@@ -310,13 +310,32 @@ macro(_gitRepo)
 	execute_process( COMMAND ${GIT_EXECUTABLE} status --untracked-files=no --porcelain
 					 WORKING_DIRECTORY "${_repo_top_directory}"
 					 OUTPUT_VARIABLE _git_status OUTPUT_STRIP_TRAILING_WHITESPACE)
-	string(LENGTH "${_git_status}" _git_status_length)
-	if(_git_status_length GREATER 0)
+	# Deleting the Android Gradle wrapper doesn't count as a modification: F-Droid's scanner always deletes these
+	# files, and the build then uses its own Gradle (the version still comes from gradle-wrapper.properties).
+	# NOTE: Any other change still counts, including a change to these files' contents.
+	set(_ignored_deletions
+		"platforms/android/gradlew"
+		"platforms/android/gradlew.bat"
+		"platforms/android/gradle/wrapper/gradle-wrapper.jar"
+	)
+	set(VCS_WC_MODIFIED 0)
+	string(REPLACE "\n" ";" _git_status_lines "${_git_status}")
+	foreach(_line IN LISTS _git_status_lines)
+		if(_line STREQUAL "")
+			continue()
+		endif()
+		string(SUBSTRING "${_line}" 0 2 _line_status)
+		string(SUBSTRING "${_line}" 3 -1 _line_path)
+		if((_line_status STREQUAL " D" OR _line_status STREQUAL "D ") AND _line_path IN_LIST _ignored_deletions)
+			continue()
+		endif()
 		set(VCS_WC_MODIFIED 1)
-	else()
-		set(VCS_WC_MODIFIED 0)
-	endif()
-	unset(_git_status_length)
+	endforeach()
+	unset(_ignored_deletions)
+	unset(_git_status_lines)
+	unset(_line)
+	unset(_line_status)
+	unset(_line_path)
 	unset(_git_status)
 	# now, reset index back to normal
 	# git update-index --no-assume-unchanged po/*.po

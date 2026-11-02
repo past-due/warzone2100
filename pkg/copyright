@@ -133,6 +133,19 @@ Files: src/3rdparty/propertymatcher.*
 Copyright: 2020 past-due
 License: Expat
 
+Files: platforms/android/gradle/wrapper/*
+       platforms/android/gradlew
+       platforms/android/gradlew.bat
+Copyright: 2015-2021, the original authors
+License: Apache-2.0
+Comment: The Gradle Wrapper (https://github.com/gradle/gradle).
+
+Files: .ci/vcpkg/android-reproducible/openssl.patch
+Copyright: 1995-2025, The OpenSSL Project Authors
+License: Apache-2.0
+Comment: A patch to OpenSSL (https://github.com/openssl/openssl), for
+ reproducible Android dependency builds.
+
 Files: 3rdparty/date/date.h
 Copyright: 2015, 2016, 2017 Howard Hinnant
            2016 Adrian Colomitchi
@@ -494,7 +507,10 @@ Copyright: Ben Latimore
            Guangcong Luo
 License: CC0
 
-Files: data/base/menuscene/*
+Files: .ci/vcpkg/android-reproducible/reproducible.cmake
+       cmake/WZReproducibleSourcePaths.cmake
+       cmake/WZVcpkgShaderTools.cmake
+       data/base/menuscene/*
        data/base/images/hud/icons/order-repair-heavy.fill.svg
        data/base/images/hud/icons/order-repair-medium.fill.svg
        data/base/images/hud/icons/order-repair-never.svg
@@ -661,7 +677,17 @@ Files: data/base/menuscene/*
        lib/wzmaplib/src/map_levparse.*
        lib/wzmaplib/src/map_stats.cpp
        pkg/buildmanifest_android.cmake.in
+       platforms/android/app/build.gradle.kts
        platforms/android/app/src/main/java/net/wz2100/warzone2100/WZ2100DeviceKey.java
+       platforms/android/app/src/main/java/net/wz2100/warzone2100/WZ2100DocumentPaths.java
+       platforms/android/app/src/main/java/net/wz2100/warzone2100/WZ2100DocumentsProvider.java
+       platforms/android/app/src/main/java/net/wz2100/warzone2100/WZ2100NetworkGameService.java
+       platforms/android/app/src/main/java/net/wz2100/warzone2100/WarzoneActivity.java
+       platforms/android/app/src/test/java/net/wz2100/warzone2100/WZ2100DocumentPathsTest.java
+       platforms/android/build.gradle.kts
+       platforms/android/cmake/StageAndroidAssets.cmake
+       platforms/android/gradle.properties
+       platforms/android/settings.gradle.kts
        src/app_lifecycle.*
        src/bloom_pass.*
        src/buildprovenance/*
@@ -1460,6 +1486,22 @@ License: BSD-3-clause-Xiph-org
  THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+License: Apache-2.0
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+ .
+     https://www.apache.org/licenses/LICENSE-2.0
+ .
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+ .
+ On Debian systems, the complete text of the Apache License, Version 2.0
+ can be found in `/usr/share/common-licenses/Apache-2.0'.
 
 License: MPL-2.0
  Mozilla Public License Version 2.0

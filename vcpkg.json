@@ -123,6 +123,24 @@
 						"vulkan"
 					],
 					"platform": "!emscripten"
+				},
+				{
+					"name": "vulkan-headers",
+					"platform": "android"
+				},
+				{
+					"$comment": "Android: the shader compiler and optimizer, so that every build compiles the same shaders (reproducible builds)",
+					"name": "shaderc",
+					"host": true,
+					"platform": "android"
+				},
+				{
+					"name": "spirv-tools",
+					"host": true,
+					"features": [
+						"tools"
+					],
+					"platform": "android"
 				}
 			]
 		}

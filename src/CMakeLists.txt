@@ -96,7 +96,12 @@ if(CMAKE_SYSTEM_NAME MATCHES "Windows")
 	set(_additionalSourceFiles "${CMAKE_CURRENT_BINARY_DIR}/warzone2100.rc")
 endif()
 
-add_executable(warzone2100 ${HEADERS} ${SRC} "${wz2100_autorevision_h_file}" ${_additionalSourceFiles})
+if(CMAKE_SYSTEM_NAME MATCHES "Android")
+	# On Android, the game is a shared library loaded by the Java activity (SDLActivity), which calls SDL_main
+	add_library(warzone2100 SHARED ${HEADERS} ${SRC} "${wz2100_autorevision_h_file}" ${_additionalSourceFiles})
+else()
+	add_executable(warzone2100 ${HEADERS} ${SRC} "${wz2100_autorevision_h_file}" ${_additionalSourceFiles})
+endif()
 include(WZTargetConfiguration)
 WZ_TARGET_CONFIGURATION(warzone2100)
 target_compile_definitions(warzone2100 PRIVATE "YY_NO_UNISTD_H")
@@ -109,6 +114,18 @@ if (WZ_SKIP_OUTPUT_NAME_SUFFIX_ON_BINARY)
 	unset(WZ_OUTPUT_BINARY_SUFFIX)
 endif()
 SET_TARGET_PROPERTIES(warzone2100 PROPERTIES OUTPUT_NAME "warzone2100${WZ_OUTPUT_BINARY_SUFFIX}")
+if(CMAKE_SYSTEM_NAME MATCHES "Android")
+	# SDLActivity loads "libmain.so" by default (see platforms/android)
+	SET_TARGET_PROPERTIES(warzone2100 PROPERTIES OUTPUT_NAME "main")
+	# SDL3 is linked statically: keep its JNI entry points (JNI_OnLoad registers the native methods of
+	# the org.libsdl.app classes), which nothing in WZ references directly
+	target_link_options(warzone2100 PRIVATE "-Wl,--undefined=JNI_OnLoad")
+	# Fail at link time, not at load time on a device, if anything is left unresolved
+	target_link_options(warzone2100 PRIVATE "-Wl,--no-undefined")
+	# 16 KB page alignment (required for Android 15+ devices with 16 KB pages, and the default since NDK r28)
+	target_link_options(warzone2100 PRIVATE "-Wl,-z,max-page-size=16384")
+	target_link_libraries(warzone2100 android log)
+endif()
 
 if(CMAKE_SYSTEM_NAME MATCHES "Windows")
 	# Build warzone exe as a Windows app (not a console app)

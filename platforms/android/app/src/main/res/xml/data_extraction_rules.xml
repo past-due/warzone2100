@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Android backups include, on Android 12 and later (backup_rules.xml has the rules for Android 10 and 11).
+     Paths are relative to the game's write dir (getFilesDir()). The extracted translations
+     are in getNoBackupFilesDir(), which backups never include. -->
+<data-extraction-rules>
+	<!-- Cloud backups: only small files that are hard to recreate (a backup over 25 MB isn't made at all),
+	     and only when encrypted (the player profiles hold private identity keys) -->
+	<cloud-backup disableIfNoEncryptionCapabilities="true">
+		<include domain="file" path="config" />
+		<include domain="file" path="keymap.json" />
+		<include domain="file" path="notifications.json" />
+		<include domain="file" path="scores.json" />
+		<include domain="file" path="favoriteMaps.json" />
+		<include domain="file" path="profiles/" />
+	</cloud-backup>
+	<!-- Transfers to a new device: everything but logs, the caches, the download manager's folder and the downloaded campaign videos
+	     (over 1 GB, and they can be downloaded again), and the lobby's device attestation tokens (for keys that stay on
+	     this device) -->
+	<device-transfer>
+		<exclude domain="file" path="logs/" />
+		<exclude domain="file" path="cache/" />
+		<exclude domain="file" path="downloads/" />
+		<exclude domain="file" path="sequences.wz" />
+		<exclude domain="file" path="sequences.wz.new" />
+		<exclude domain="file" path="deviceattestation.json" />
+		<exclude domain="external" path="." />
+	</device-transfer>
+</data-extraction-rules>

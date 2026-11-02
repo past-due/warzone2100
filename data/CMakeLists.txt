@@ -14,6 +14,11 @@ if(CMAKE_SYSTEM_NAME MATCHES "Emscripten")
 	include(EmscriptenCompressZip)
 else()
 	find_package(ZIP REQUIRED)
+	if(CMAKE_SYSTEM_NAME MATCHES "Android" AND NOT (ZIP_EXECUTABLE MATCHES "7zz|7z|7za" AND 7Z_SUPPORTS_SWITCH_MTM_OFF))
+		# Info-ZIP records file modification times and directory order (and 7-Zip without -mtm=off,
+		# the times), so the .wz archives - and the APK - wouldn't be reproducible
+		message(WARNING "The data archives are built with ${ZIP_EXECUTABLE}, which records file modification times: the APK won't be reproducible. Install a 7-Zip that supports -mtm=off (7zz / 7z).")
+	endif()
 endif()
 
 ###########################
@@ -83,6 +88,7 @@ endfunction()
 ###########################
 # GLSLC shader compilation
 
+include(WZVcpkgShaderTools) # (Android: glslc and spirv-opt from vcpkg)
 find_program( GLSLC "glslc"
 			  PATHS "$ENV{VULKAN_SDK}/bin"
 )
@@ -262,6 +268,8 @@ file(GLOB VK_SHADERS
 	"${CMAKE_CURRENT_SOURCE_DIR}/base/shaders/vk/terrain_depth_prepass_tess.frag"
 	"${CMAKE_CURRENT_SOURCE_DIR}/base/shaders/vk/uibox.vert"
 	"${CMAKE_CURRENT_SOURCE_DIR}/base/shaders/vk/uibox.frag"
+	"${CMAKE_CURRENT_SOURCE_DIR}/base/shaders/vk/prerotate_blit.vert"
+	"${CMAKE_CURRENT_SOURCE_DIR}/base/shaders/vk/prerotate_blit.frag"
 )
 
 # A shader stage file that exists on disk but is missing from VK_SHADERS would not be

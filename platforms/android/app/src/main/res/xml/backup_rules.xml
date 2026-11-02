@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Android backups include, on Android 10 and 11 (the same choices as data_extraction_rules.xml).
+     Cloud backups get the small files, only when encrypted. Transfers to a new device get everything but the
+     files excluded below. -->
+<full-backup-content>
+	<include domain="file" path="config" requireFlags="clientSideEncryption" />
+	<include domain="file" path="keymap.json" requireFlags="clientSideEncryption" />
+	<include domain="file" path="notifications.json" requireFlags="clientSideEncryption" />
+	<include domain="file" path="scores.json" requireFlags="clientSideEncryption" />
+	<include domain="file" path="favoriteMaps.json" requireFlags="clientSideEncryption" />
+	<include domain="file" path="profiles/" requireFlags="clientSideEncryption" />
+	<include domain="file" path="." requireFlags="deviceToDeviceTransfer" />
+	<exclude domain="file" path="logs/" />
+	<exclude domain="file" path="cache/" />
+	<exclude domain="file" path="downloads/" />
+	<exclude domain="file" path="sequences.wz" />
+	<exclude domain="file" path="sequences.wz.new" />
+	<exclude domain="file" path="deviceattestation.json" />
+	<exclude domain="external" path="." />
+</full-backup-content>
