@@ -112,7 +112,7 @@ size_t addSubdirs(const char *basedir, const char *subdir, const bool appendToPa
 				debug(LOG_INFO, "Already loaded: %s, skipping", tmpFullModRealPath.c_str());
 				return true; // continue
 			}
-			if (PHYSFS_mount(tmpFullModRealPath.c_str(), NULL, appendToPath) != 0) // platform-dependent notation
+			if (WZ_PHYSFS_mount(tmpFullModRealPath.c_str(), NULL, appendToPath) != 0) // platform-dependent notation
 			{
 				numAddedMods++;
 				if (addToModList)

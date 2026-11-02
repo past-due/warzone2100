@@ -60,6 +60,12 @@ endif()
 if (APPLE)
 	target_link_libraries(framework PUBLIC "-framework ApplicationServices" "-framework AppKit")
 endif (APPLE)
+if (ANDROID)
+	# wzandroid.cpp: APK asset access (via SDL's asset-aware IO), JNI, logcat
+	find_package(SDL3 3.2.12 REQUIRED CONFIG REQUIRED COMPONENTS SDL3)
+	target_link_libraries(framework PRIVATE SDL3::SDL3)
+	target_link_libraries(framework PUBLIC android log)
+endif()
 
 # Detect endianness (for crc.cpp)
 if (NOT DEFINED CMAKE_CXX_BYTE_ORDER AND CMAKE_VERSION VERSION_LESS 3.20)

@@ -62,6 +62,22 @@ static inline PHYSFS_sint64 WZ_PHYSFS_writeBytes (PHYSFS_File * handle, const vo
 #endif
 }
 
+#if defined(__ANDROID__)
+# include "wzandroid.h"
+#endif
+
+// PHYSFS_mount() for search paths, which on Android may refer to archives inside the APK
+static inline int WZ_PHYSFS_mount (const char * newDir, const char * mountPoint, int appendToPath)
+{
+#if defined(__ANDROID__)
+	if (wzAndroidIsApkAssetPath(newDir))
+	{
+		return wzAndroidMountApkAssetPath(newDir, mountPoint, appendToPath);
+	}
+#endif
+	return PHYSFS_mount(newDir, mountPoint, appendToPath);
+}
+
 static inline int WZ_PHYSFS_unmount (const char * oldDir)
 {
 #if defined(WZ_PHYSFS_2_1_OR_GREATER)

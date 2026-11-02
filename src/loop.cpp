@@ -126,6 +126,7 @@ size_t loopPolyCount;
  */
 static bool paused = false;
 static bool video = false;
+static bool gameQuitRequested = false;
 
 // Time data for skipping videos.
 struct VIDEO_TIME_SKIP_STATE
@@ -175,11 +176,17 @@ static void resetVideoSkipStates()
 	videoTimeSkipState.canSkip = false;
 }
 
+void requestGameQuit()
+{
+	gameQuitRequested = true;
+}
+
 static GAMECODE renderLoop()
 {
 	WZ_PROFILE_SCOPE(renderLoop);
 	camtrace::markStage(camtrace::Stage::RenderBegin);
-	if (bMultiPlayer && !NetPlay.isHostAlive && NetPlay.bComms && !NetPlay.isHost)
+	// (After leaving a network game, losing the connection to the host is expected)
+	if (bMultiPlayer && !NetPlay.isHostAlive && NetPlay.bComms && !NetPlay.isHost && !gameQuitRequested)
 	{
 		handleInGameHostQuit();
 	}
@@ -272,13 +279,14 @@ static GAMECODE renderLoop()
 	/* Check for quit */
 	bool quitting = false;
 	// (A replay seek that can't restore any snapshot plays the replay again from the start: see gamestate_replay_seek.h)
-	if (intRetVal == INT_QUIT || gamestate::replayRestartPending())
+	if (intRetVal == INT_QUIT || gameQuitRequested || gamestate::replayRestartPending())
 	{
 		if (!loop_GetVideoStatus())
 		{
 			//quitting from the game to the front end
 			//so get a new backdrop
 			quitting = true;
+			gameQuitRequested = false;
 
 			pie_LoadBackDrop(SCREEN_RANDOMBDROP);
 		}
@@ -670,15 +678,14 @@ void wz_emscripten_did_finish_render(unsigned int browserRenderDelta)
 }
 #endif
 
-/* The main game loop */
-GAMECODE gameLoop()
+static uint32_t lastFlushTime = 0;
+static size_t numForcedUpdatesLastCall = 0;
+static bool previousUpdateWasRender = false;
+
+// Receives network messages, runs the game ticks that are due, and flushes the messages to send every 400 ms.
+// In the background, no frames are drawn between ticks, so every tick that is due runs at once.
+static void runGameTicks(bool inBackground)
 {
-	WZ_PROFILE_SCOPE(gameLoop);
-	static uint32_t lastFlushTime = 0;
-
-	static size_t numForcedUpdatesLastCall = 0;
-	static bool previousUpdateWasRender = false;
-
 	size_t numRegularUpdatesTicks = 0;
 	size_t numFastForwardTicks = 0;
 	const uint32_t loopStartTicks = wzGetTicks();
@@ -722,7 +729,7 @@ GAMECODE gameLoop()
 		const bool mayTick = !levelChangePending() && !gameStateRestoreFailed();
 
 		// Update gameTime and graphicsTime, and corresponding deltas. Note that gameTime and graphicsTime pause, if we aren't getting our GAME_GAME_TIME messages.
-		auto timeUpdateResult = gameTimeUpdate(mayTick && (renderBudget > 0 || previousUpdateWasRender), mayTick && forceTryGameTickUpdate);
+		auto timeUpdateResult = gameTimeUpdate(mayTick && (inBackground || renderBudget > 0 || previousUpdateWasRender), mayTick && forceTryGameTickUpdate);
 
 		if (timeUpdateResult == GameTimeUpdateResult::GAME_TIME_UPDATED_FORCED)
 		{
@@ -754,8 +761,11 @@ GAMECODE gameLoop()
 		gamestate::harness::tick();
 		unsigned after = wzGetTicks();
 
-		renderBudget -= (after - before) * renderFraction.n;
-		renderBudget = std::max(renderBudget, (-updateFraction * 500).floor());
+		if (!inBackground)
+		{
+			renderBudget -= (after - before) * renderFraction.n;
+			renderBudget = std::max(renderBudget, (-updateFraction * 500).floor());
+		}
 		previousUpdateWasRender = false;
 
 		ASSERT(deltaGraphicsTime == 0, "Shouldn't update graphics and game state at once.");
@@ -767,6 +777,13 @@ GAMECODE gameLoop()
 		lastFlushTime = realTime;
 		NETflush();  // Make sure that we aren't waiting too long to send data.
 	}
+}
+
+/* The main game loop */
+GAMECODE gameLoop()
+{
+	WZ_PROFILE_SCOPE(gameLoop);
+	runGameTicks(false);
 
 	frameTimePredictLate();
 
@@ -798,6 +815,16 @@ GAMECODE gameLoop()
 	}
 
 	return renderReturn;
+}
+
+void gameLoopInBackground()
+{
+	runGameTicks(true);
+	// What renderLoop() does in a network game, apart from drawing and input
+	if (bMultiPlayer && !paused && !gameUpdatePaused())
+	{
+		multiPlayerLoop();
+	}
 }
 
 /* The video playback loop */

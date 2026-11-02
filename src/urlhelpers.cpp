@@ -64,6 +64,9 @@
 #endif
 
 #include "lib/framework/wzapp.h"
+#if defined(__ANDROID__)
+# include "lib/framework/wzandroid.h"
+#endif
 
 #include <vector>
 
@@ -139,6 +142,7 @@ bool xdg_open(const char *url)
 # endif
 }
 
+#if !defined(__ANDROID__) // (Android opens the Files app instead: see openFolderInDefaultFileManager)
 // Converts an absolute local filesystem path to a "file://" URI (RFC 8089)
 // - percent-encodes every byte that is not a RFC 3986 "unreserved" character or a path separator
 //
@@ -191,6 +195,7 @@ static std::string localPathToFileURI(const char *path)
 	}
 	return uri;
 }
+#endif
 #endif
 
 bool openURLInBrowser(char const *url)
@@ -319,7 +324,12 @@ std::string urlEncode(const char* urlFragment)
 
 bool openFolderInDefaultFileManager(const char* path)
 {
-#if defined(WZ_OS_WIN)
+#if defined(__ANDROID__)
+	// The write dir is the app's internal storage: only the documents provider publishes it
+	// (WZ2100DocumentsProvider.java), so open the Files app there, whatever path is asked for
+	(void)path;
+	return wzAndroidOpenGameDataInFilesApp();
+#elif defined(WZ_OS_WIN)
 	std::vector<wchar_t> wPath;
 	if (!win_utf8ToUtf16(path, wPath))
 	{

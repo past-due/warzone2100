@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-WZ2100-GPL-3.0-Section-7-1.0-or-later
+
+/*
+	This file is part of Warzone 2100.
+	Copyright (C) 2026  Warzone 2100 Project (https://github.com/Warzone2100)
+
+	Warzone 2100 is free software: you can redistribute it and/or modify
+	it under the terms of the GNU General Public License as published by
+	the Free Software Foundation, either version 3 of the License, or
+	(at your option) any later version.
+
+	Additional terms under Section 7 of the GNU General Public License
+	version 3 apply to this file: version 1.0 of the Warzone 2100
+	additional terms, or (at your option) any later version, as published
+	by the Warzone 2100 Project. They are provided in COPYING.SECTION7 in
+	the top-level directory of the source distribution. This notice must
+	be kept intact.
+
+	Warzone 2100 is distributed in the hope that it will be useful,
+	but WITHOUT ANY WARRANTY; without even the implied warranty of
+	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+	GNU General Public License for more details.
+
+	You should have received a copy of the GNU General Public License
+	along with Warzone 2100. If not, see <https://www.gnu.org/licenses/>.
+*/
+
+#pragma once
+
+// Android platform helpers.
+//
+// Game data ships inside the APK as uncompressed assets:
+//   assets/data/<name>.wz   - archives mounted directly from the APK (no extraction)
+//   assets/data/loose.wz    - every non-archive file of the data dir (fonts, music, ...),
+//                             mounted in place of the data dir itself
+//   assets/locale/...       - gettext catalogs, copied to app storage on first run (libintl
+//                             needs real files)
+//
+// Search paths that start with WZ_ANDROID_APK_ASSETS_PREFIX refer to that layout, and are
+// mounted through wzAndroidMountApkAssetPath() instead of PHYSFS_mount().
+
+#if defined(__ANDROID__)
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include <nonstd/optional.hpp>
+
+#define WZ_ANDROID_APK_ASSETS_PREFIX "apk-assets:/"
+
+// Calls PHYSFS_init() with the PHYSFS_AndroidInit structure PhysFS requires on Android
+// (passing argv[0] there, as on other platforms, would be misread as that structure).
+int wzAndroidPHYSFSInit();
+
+// PHYSFS_mount() replacement for paths that start with WZ_ANDROID_APK_ASSETS_PREFIX.
+// Same return convention as PHYSFS_mount (non-zero on success). A path that doesn't name an
+// archive in the APK fails with PHYSFS_ERR_NOT_FOUND, like a missing directory would.
+int wzAndroidMountApkAssetPath(const char *path, const char *mountPoint, int appendToPath);
+
+bool wzAndroidIsApkAssetPath(const char *path);
+
+// The APK asset (relative to assets/, ex. "data/base.wz") that wzAndroidMountApkAssetPath() mounts
+// for a path, or nullopt if it doesn't name one.
+nonstd::optional<std::string> wzAndroidApkAssetForMountPath(const char *path);
+
+// Reads a whole APK asset (path relative to assets/). Returns nullopt if it doesn't exist, can't be
+// read, or is larger than maxSize.
+nonstd::optional<std::string> wzAndroidReadAsset(const char *assetPath, size_t maxSize);
+
+// The Android ABI this code was compiled for (ex. "arm64-v8a")
+const char *wzAndroidAbi();
+
+// Copies assets/locale/ to app-private storage when the APK's catalogs changed, and returns the
+// directory to pass to bindtextdomain() (empty on failure).
+std::string wzAndroidPrepareLocaleDir();
+
+// Location of this process's own native library (libmain.so).
+// With extractNativeLibs=false (the default) the library is an uncompressed, page-aligned entry
+// inside base.apk, so this describes a byte range of that file.
+struct WzAndroidNativeLibLocation
+{
+	std::string filePath;	// the file containing the library (base.apk, or the .so itself)
+	std::string libPath;	// the library path as reported by the dynamic linker
+	uint64_t offset = 0;	// start of the ELF image within filePath
+	uint64_t length = 0;	// size of the ELF image
+};
+nonstd::optional<WzAndroidNativeLibLocation> wzAndroidLocateOwnNativeLibrary(std::string &errorDetails);
+
+// What the OS reports about this app's installed package (read once over JNI, then cached).
+struct WzAndroidPackageInfo
+{
+	int deviceApiLevel = 0;
+	std::string packageName;
+	std::string sourceDir;						// path of base.apk
+	std::vector<std::string> splitNames;		// file names of any split APKs (ex. "split_config.arm64_v8a.apk")
+	// Installer of record (API 30+: getInstallSourceInfo, older: getInstallerPackageName)
+	std::string installingPackage;
+	std::string initiatingPackage;
+	std::string originatingPackage;
+	std::string updateOwnerPackage;				// API 34+
+	// SHA-256 (lowercase hex) of the signing certificates, as PackageManager reports them
+	// (the current signers, or the newest in the lineage for a rotated key)
+	std::vector<std::string> signerCertSha256;
+	std::string errorDetails;					// non-empty if any query failed
+};
+// The first call must happen on a thread SDL has attached to the JVM (ex. the main thread).
+// Later calls return the cached result from any thread.
+const WzAndroidPackageInfo& wzAndroidGetPackageInfo();
+
+// File names of the native libraries currently loaded from this app's own install location
+std::vector<std::string> wzAndroidLoadedOwnNativeLibraries();
+
+// PackageManager.hasSystemFeature(name, version). Must be called on a thread attached to the JVM.
+bool wzAndroidHasSystemFeature(const char *name, int version);
+
+// Whether Vulkan should be the default renderer on this device (OpenGL ES otherwise). Decided from
+// what the OS declares, without loading the Vulkan driver: Android 10+, Vulkan 1.1+, and a driver
+// that passed a recent Vulkan conformance test suite (dEQP level). The backend's own device checks
+// still apply when it starts, and falling back to OpenGL ES still works if Vulkan fails.
+// The first call must happen on the main thread. The result is cached.
+bool wzAndroidPreferVulkanByDefault();
+
+// The platform's trusted CA certificates as one PEM bundle file (made at first use, in the cache folder), or nullptr
+const char *wzAndroidSystemCABundleFile();
+
+// Opens the system's file manager at the game's folder (the write dir, which
+// platforms/android/.../WZ2100DocumentsProvider.java publishes). False if nothing handles that.
+bool wzAndroidOpenGameDataInFilesApp();
+
+// Whether the activity is stopped (in the background) and not being destroyed: SDL then gets no lifecycle events to
+// pass on. False if unknown.
+bool wzAndroidActivityStopped();
+
+// Writes a line to logcat.
+void wzAndroidLog(int androidLogPriority, const char *text);
+
+// A foreground service that keeps the game running in the background for a while, during a network game
+// (WZ2100NetworkGameService.java). Its notification counts down durationMs, and returns to the game when tapped. Main thread.
+bool wzAndroidNetworkGameServiceStart(uint32_t durationMs, const char *channelName, const char *title, const char *text);
+// False once the service was stopped, timed out, or failed to start
+bool wzAndroidNetworkGameServiceActive();
+void wzAndroidNetworkGameServiceStop();
+
+// Holds or releases a Wi-Fi lock that turns Wi-Fi power saving off (WarzoneActivity.setWifiLowLatency)
+void wzAndroidSetWifiLowLatency(bool enabled);
+
+// Keeps the back gesture (an inward swipe from a side edge) from the game's view, or gives it back
+// (WarzoneActivity.setBackGestureExcluded)
+void wzAndroidSetBackGestureExcluded(bool excluded);
+
+// Asks for the permission to show notifications (Android 13+), unless the app has it. (Android no longer shows the
+// request once the user has denied it twice.)
+void wzAndroidRequestNotificationPermission();
+
+#endif // defined(__ANDROID__)

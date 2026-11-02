@@ -1902,6 +1902,9 @@ void WzMainMenuTitleUI::start()
 {
 	intRemoveReticule();
 	ActivityManager::instance().navigateToMenu("Main");
+#if defined(__ANDROID__)
+	debug(LOG_INFO, "At the main menu");
+#endif
 	if (headlessGameMode())
 	{
 		return; // (nobody would see it: here, it's only where a hosted game goes back to)

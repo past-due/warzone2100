@@ -569,6 +569,8 @@ Files: data/base/menuscene/*
        lib/framework/paged_entity_container.h
        lib/framework/pool_allocator.h
        lib/framework/stringsearch.*
+       lib/framework/wzandroid.*
+       lib/framework/wzapp_lifecycle.h
        lib/gamelib/framepacer.*
        lib/insignia/insignia.*
        lib/ivis_opengl/culling.*
@@ -634,6 +636,8 @@ Files: data/base/menuscene/*
        lib/sdl/gfx_api_null_sdl.*
        lib/sdl/resume_init_helpers.cpp
        lib/sdl/sdl_gamepad.*
+       lib/sdl/wz_android_sdl.*
+       lib/sdl/wz_app_lifecycle.*
        lib/sequence/video_codec_mf_win.cpp
        lib/sequence/video_codec_vpx.cpp
        lib/sequence/video_edits.*
@@ -641,6 +645,7 @@ Files: data/base/menuscene/*
        lib/sequence/vp9_bitstream.*
        lib/sequence/webm_decoder.*
        lib/sequence/webm_video_codec.*
+       lib/sound/openal_device_pause.*
        lib/widget/datagraph.*
        lib/widget/kblayout.*
        lib/widget/kblayout_load.cpp
@@ -652,6 +657,7 @@ Files: data/base/menuscene/*
        lib/wzmaplib/src/map_jsonhelpers.*
        lib/wzmaplib/src/map_levparse.*
        lib/wzmaplib/src/map_stats.cpp
+       src/app_lifecycle.*
        src/bloom_pass.*
        src/buildprovenance/*
        src/cameratrace.*
@@ -754,6 +760,7 @@ Files: data/base/menuscene/*
        src/mapgencachedb.*
        src/mapsdatabaseclient.*
        src/mapthumbnailworker.*
+       src/mobile_notices.*
        src/movebench.*
        src/multilobbyactions.*
        src/multilobbyrules.*

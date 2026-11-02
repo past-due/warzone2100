@@ -76,6 +76,7 @@
 #include "warzoneconfig.h"
 #include "screens/netpregamescreen.h"
 #include "game_world.h"
+#include "mobile_notices.h"
 
 #define MAX_STRUCTURE_LIMITS 4096 // Set a high (but explicit) maximum for the number of structure limits supported
 static constexpr uint32_t MaxModHashes = 255;
@@ -729,6 +730,7 @@ bool multiStartScreenInit()
 		intShowInterface();
 		// restart gameTime
 		gameTimeStart();
+		showBackgroundingNetworkGameNotice();
 	});
 
 	return true;

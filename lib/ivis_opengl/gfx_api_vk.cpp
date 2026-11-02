@@ -3085,6 +3085,9 @@ size_t VkTextureArray::backend_internal_value() const
 
 VkRoot::VkRoot(bool _debug)
 	: validationLayer(_debug)
+#if defined(__ANDROID__)
+	, debugCallbacksEnabled(_debug) // some drivers crash in VK_EXT_debug_utils functions
+#endif
 	, _screenFrameCoordinator(*this)
 	, _renderPassLayoutCache(*this)
 	, _barrierEmitter(*this, _frameLayoutTracker)

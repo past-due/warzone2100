@@ -32,6 +32,10 @@
 bool	sound_InitLibrary(HRTFMode hrtf);
 void	sound_ShutdownLibrary();
 
+/// Stop (or restart) all audio output, ex. while the app is in the background.
+/// Unlike audio_setPause(), sounds and music keep their state and continue where they were.
+void	sound_SetDevicePaused(bool paused);
+
 HRTFMode	sound_GetHRTFMode();
 bool	sound_SetHRTFMode(HRTFMode mode);
 

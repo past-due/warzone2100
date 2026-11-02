@@ -287,6 +287,11 @@ void debug_callback_stderr(void **data, const char *outputBuffer, code_part part
 void debug_callback_emscripten_log(void **data, const char *outputBuffer, code_part part);
 #endif
 
+#if defined(__ANDROID__)
+// Writes to logcat (stderr goes nowhere on Android), with the priority picked from the debug part (lib/framework/wzandroid.cpp)
+void debug_callback_android_log(void **data, const char *outputBuffer, code_part part);
+#endif
+
 #if defined(_WIN32) && defined(DEBUG)
 void debug_callback_win32debug(void **data, const char *outputBuffer, code_part part);
 #endif

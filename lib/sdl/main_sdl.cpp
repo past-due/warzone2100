@@ -27,6 +27,7 @@
 
 // Get platform defines before checking for them!
 #include "lib/framework/wzapp.h"
+#include "lib/framework/wzapp_lifecycle.h"
 
 #include "lib/framework/input.h"
 #include "lib/framework/touch_input.h"
@@ -40,6 +41,10 @@
 #include "src/warzoneconfig.h"
 #include "src/game.h"
 #include "gfx_api_sdl.h"
+#include "wz_app_lifecycle.h"
+#if defined(__ANDROID__)
+#include "wz_android_sdl.h"
+#endif
 #include "gfx_api_gl_sdl.h"
 #include "sdl_backend_private.h"
 
@@ -884,6 +889,9 @@ std::vector<video_backend> wzAvailableGfxBackends()
 // EMSCRIPTEN:
 	// - Only supports OpenGL ES (WebGL) backend
 	availableBackends.push_back(video_backend::opengles);
+#elif defined(__ANDROID__)
+// ANDROID: see wz_android_sdl.cpp
+	wzSDLAndroidAddDefaultGfxBackends(availableBackends);
 #elif defined(WZ_OS_WIN)
 // WINDOWS:
 # if defined(_M_X64) || defined(_M_IX86)
@@ -1072,6 +1080,15 @@ void wzShowMouse(bool visible)
 	}
 }
 
+void wzSetDisplaySleepAllowed(bool allowed)
+{
+	// (SDL disables the screen saver by default, and on Android keeps the screen on)
+	if (!((allowed) ? SDL_EnableScreenSaver() : SDL_DisableScreenSaver()))
+	{
+		debug(LOG_WZ, "Failed to %s the screen saver: %s", (allowed) ? "enable" : "disable", SDL_GetError());
+	}
+}
+
 uint32_t wzGetTicks()
 {
 	return static_cast<uint32_t>(SDL_GetTicks());
@@ -1228,6 +1245,10 @@ std::vector<WINDOW_MODE> wzSupportedWindowModes()
 #if defined(__EMSCRIPTEN__)
 	// For now, Emscripten always uses soft-fullscreen windowed mode
 	return {WINDOW_MODE::windowed};
+#elif defined(__ANDROID__)
+	// SDL hides the system bars while the window is fullscreen (sticky immersive mode: an edge swipe shows them for a
+	// few seconds), so an edge swipe in a game doesn't take the player out of it
+	return {WINDOW_MODE::fullscreen};
 #else
 	return {WINDOW_MODE::fullscreen, WINDOW_MODE::windowed};
 #endif
@@ -3180,6 +3201,10 @@ static bool wzSetDefaultFullscreenDisplayMode()
 	// Always Desktop Full mode for Emscripten
 	return wzChangeFullscreenDisplayMode(nullopt);
 #endif
+#if defined(__ANDROID__)
+	// The screen's own mode
+	return wzChangeFullscreenDisplayMode(nullopt);
+#endif
 
 	screeninfo info;
 	info.screen = war_GetFullscreenModeScreen();
@@ -3495,11 +3520,15 @@ bool wzSDLOneTimeInit()
 	const Uint32 sdl_init_flags = SDL_INIT_EVENTS;
 	if (!(SDL_WasInit(sdl_init_flags) == sdl_init_flags))
 	{
+#if defined(__ANDROID__)
+		wzSDLAndroidSetInitHints();
+#endif
 		if (!SDL_Init(sdl_init_flags))
 		{
 			debug(LOG_ERROR, "Error: Could not initialise SDL (%s).", SDL_GetError());
 			return false;
 		}
+		wzSDLAddAppLifecycleEventWatch();
 	}
 
 	return true;
@@ -3608,6 +3637,9 @@ public:
 // May throw a WzInitializeBackendError
 optional<SDL_gfx_api_Impl_Factory::Configuration> wzMainScreenSetup_CreateVideoWindow(const video_backend& backend, int antialiasing, WINDOW_MODE fullscreen, bool highDPI)
 {
+#if defined(__ANDROID__)
+	fullscreen = WINDOW_MODE::fullscreen; // (the only mode, see wzSupportedWindowModes)
+#endif
 	const bool useOpenGLES = (backend == video_backend::opengles)
 #if defined(WZ_BACKEND_DIRECTX)
 		|| (backend == video_backend::directx)
@@ -4268,6 +4300,10 @@ bool wzMainScreenSetup(optional<video_backend> backend, int antialiasing, WINDOW
 	}
 #endif
 
+#if defined(__ANDROID__)
+	wzSDLAndroidSetHints();
+#endif
+
 #if defined(SDL_HINT_MOUSE_DPI_SCALE_CURSORS)
 	// set SDL_HINT_MOUSE_DPI_SCALE_CURSORS to 1, to enable auto-scaling of cursors to display content scale by default
 	if (!SDL_SetHint(SDL_HINT_MOUSE_DPI_SCALE_CURSORS, "1"))
@@ -4680,9 +4716,27 @@ void wzEventLoopOneFrame(void* arg)
 	}
 #endif
 
-	// Run work posted with wzAsyncExecOnMainThread.
-	// (Before polling, so SDL events that an exec causes - ex. from SDL_SetWindowSize - are handled this frame.)
-	wzProcessMainThreadExecs();
+	if (wzAppIsInBackground() && !wzSDLKeepRunningInBackground())
+	{
+		// Wait for the app to return to the foreground (or for any other event)
+		SDL_WaitEvent(nullptr);
+	}
+	if (!wzAppIsInBackground())
+	{
+		// Run work posted with wzAsyncExecOnMainThread.
+		// (Before polling, so SDL events that an exec causes - ex. from SDL_SetWindowSize - are handled this frame.)
+		wzProcessMainThreadExecs();
+	}
+#if defined(__ANDROID__)
+	else if (wzSDLKeepRunningInBackground() && wzSDLAndroidCanSkipEventsInBackground())
+	{
+		// (Game ticks are 100 ms apart)
+		SDL_Delay(10);
+		mainLoop();
+		inputNewFrame();
+		return;
+	}
+#endif
 #if defined(__EMSCRIPTEN__)
 	wzCheckFilePicked();
 #endif
@@ -4695,7 +4749,15 @@ void wzEventLoopOneFrame(void* arg)
 		{
 		case SDL_EVENT_KEY_UP:
 		case SDL_EVENT_KEY_DOWN:
+#if defined(__ANDROID__)
+			wzSDLAndroidTranslateKeyEvent(event.key); // (the Back button / gesture becomes Escape)
+#endif
 			inputHandleKeyEvent(&event.key);
+			break;
+		case SDL_EVENT_DID_ENTER_FOREGROUND:
+		case SDL_EVENT_LOW_MEMORY:
+		case SDL_EVENT_TERMINATING:
+			// already handled by the event watch (wz_app_lifecycle.cpp)
 			break;
 		case SDL_EVENT_MOUSE_BUTTON_UP:
 		case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -4789,6 +4851,18 @@ void wzEventLoopOneFrame(void* arg)
 		}
 	}
 
+	if (wzAppIsInBackground())
+	{
+		// Nothing that may draw runs in the background (posted work waits too): only the game's frames, while it asks
+		// for them
+		if (wzSDLKeepRunningInBackground())
+		{
+			mainLoop();
+		}
+		inputNewFrame();
+		return;
+	}
+
 	processScreenSizeChangeNotificationIfNeeded();
 	wzGamepadUpdate();			// poll gamepad axis state
 	inputTouchEndFrame(eventsPolledAtNs);
@@ -4828,6 +4902,12 @@ void wzPumpEventsWhileLoading()
 {
 	// SDL backend implementation of the platform hook documented in wzapp.h.
 	SDL_PumpEvents();
+	// A load uploads textures and draws, which it can't do in the background: wait for the app to return
+	// (On Android, each pump waits up to 100 ms while the app is in the background.)
+	while (wzAppIsInBackground())
+	{
+		SDL_PumpEvents();
+	}
 }
 
 void wzHideWindow()

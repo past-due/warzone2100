@@ -153,6 +153,8 @@ void wzShowMouse(bool visible); ///< Show the Mouse?
 void wzGamepadApplyMode(); ///< Applies the current gamepad mode setting, initializing or shutting down the subsystem as needed
 void wzGrabMouse();		///< Trap mouse cursor in application window
 void wzReleaseMouse();	///< Undo the wzGrabMouse operation
+/// Whether the display may turn off (or a screen saver start) when the user is idle. Off by default.
+void wzSetDisplaySleepAllowed(bool allowed);
 uint32_t wzGetTicks();		///< Milliseconds since start of game
 uint64_t wzGetTicksNS();	///< Nanoseconds since start of game (monotonic, high resolution)
 enum DialogType {

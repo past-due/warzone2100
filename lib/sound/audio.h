@@ -32,6 +32,8 @@ void audio_Update();
 bool audio_Shutdown();
 bool audio_Disabled();
 bool audio_Paused();
+/// Stop (or restart) all audio output, ex. while the app is in the background (see sound_SetDevicePaused())
+void audio_SetDevicePaused(bool paused);
 
 bool audio_LoadTrackFromFile(char szFileName[]);
 unsigned int audio_SetTrackVals(const char *fileName, bool loop, unsigned int volume, unsigned int audibleRadius);

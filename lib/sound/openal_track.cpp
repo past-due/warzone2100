@@ -50,6 +50,7 @@
 #include "cdaudio.h"
 #include "oggvorbis.h"
 #include "openal_error.h"
+#include "openal_device_pause.h"
 #include "mixer.h"
 #include "openal_info.h"
 #include "oggopus.h"
@@ -478,6 +479,8 @@ bool sound_InitLibrary(HRTFMode hrtf)
 	floatBuffersSupported = (alIsExtensionPresent("AL_EXT_float32") == AL_TRUE);
 #endif
 
+	openalDevicePauseInit(device);
+
 #if defined(ALC_SOFT_HRTF)
 	if(alcIsExtensionPresent(device, "ALC_SOFT_HRTF"))
 	{
@@ -642,8 +645,17 @@ void sound_ShutdownLibrary(void)
 		debug(LOG_SOUND, "OpenAl could not close the audio device.");
 	}
 	device = nullptr;
+	openalDevicePauseShutdown();
 
 	active_samples.clear();
+}
+
+void sound_SetDevicePaused(bool paused)
+{
+	if (openal_initialized)
+	{
+		openalDeviceSetPaused(device, paused);
+	}
 }
 
 /** Deletes the given sample and performs additional OpenAL cleanup procedures.

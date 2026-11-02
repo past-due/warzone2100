@@ -66,11 +66,16 @@ extern size_t loopPieCount;
 extern size_t loopPolyCount;
 
 GAMECODE gameLoop();
+// Runs a network game's ticks and messages without drawing or input, while the app is in the background
+void gameLoopInBackground();
 void videoLoop();
 void loop_SetVideoPlaybackMode();
 void loop_ClearVideoPlaybackMode();
 bool loop_GetVideoStatus();
 SDWORD loop_GetVideoMode();
+/// Ends the game in progress at the next frame, as the in-game menu's Quit does
+void requestGameQuit();
+
 bool	gamePaused();
 void	setGamePauseStatus(bool val);
 

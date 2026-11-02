@@ -25,6 +25,9 @@
 #include <locale.h>
 #include <physfs.h>
 #include "wzpaths.h"
+#if defined(__ANDROID__)
+# include "wzandroid.h"
+#endif
 
 #ifdef WZ_OS_MAC
 # include <CoreFoundation/CoreFoundation.h>
@@ -675,6 +678,11 @@ void initI18n()
 
 		debug(LOG_INFO, "resourcePath is %s", resourcePath);
 	}
+#elif defined(__ANDROID__)
+	// libintl needs real files, so the catalogs are copied out of the APK first
+	const std::string localeDir = wzAndroidPrepareLocaleDir();
+	debug(LOG_WZ, "Locale dir: %s", localeDir.c_str());
+	boundAtLeastMainTextDomain = !localeDir.empty() && wzBindAllWZTextDomains(localeDir.c_str());
 #else
 # ifdef WZ_LOCALEDIR
 	// New locale-dir setup (CMake)

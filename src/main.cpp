@@ -25,6 +25,7 @@
 
 // Get platform defines before checking for them!
 #include "lib/framework/wzapp.h"
+#include "lib/framework/wzapp_lifecycle.h"
 
 #if defined(WZ_OS_WIN)
 #  if defined( _MSC_VER )
@@ -123,6 +124,7 @@
 #include "version.h"
 #include "map.h"
 #include "keybind.h"
+#include "app_lifecycle.h"
 #include "random.h"
 #include "gamestate_harness.h"
 #include "urlhelpers.h"
@@ -1262,6 +1264,7 @@ static void stopGameLoop(bool onWzShutdown)
 
 	gameInitialised = false;
 	forcedAutosaveTime = 0;
+	autoSaveGameEnded();
 }
 
 
@@ -1504,6 +1507,15 @@ struct ScreenFrameScope
  */
 void mainLoop()
 {
+	if (wzAppIsInBackground())
+	{
+		// (The backend runs frames in the background only while a network game keeps going there)
+		runFrameInBackground();
+		realTimeUpdate();
+		frameTimeRebase(); // (the time in the background isn't a step for the camera)
+		return;
+	}
+
 	camtrace::frameBegin();
 #if defined(__EMSCRIPTEN__)
 	// The browser presents the previous frame after the main loop callback returns,
@@ -1571,6 +1583,11 @@ void mainLoop()
 		forcedAutosaveTime = 0;
 		autoSave(true);
 	}
+
+	// (After the frame, which may have ended a game)
+	updateDisplaySleep();
+	updateWifiLowLatency();
+	updateBackGesture();
 
 	wzApplyCursor();
 	virtualKeyboardUpdate();

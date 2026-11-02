@@ -29,12 +29,14 @@
 #include "lib/framework/file.h"
 #include "lib/framework/physfs_ext.h"
 #include <ctime>
+#include <memory>
 
 #include "lib/framework/frame.h"
 #include "lib/framework/input.h"
 #include "lib/framework/stdio_ext.h"
 #include "lib/framework/wztime.h"
 #include "lib/framework/wzapp.h"
+#include "lib/framework/resource_loading_controller.h"
 #include "lib/widget/widget.h"
 #include "lib/ivis_opengl/piepalette.h"		// for predefined colours.
 #include "lib/ivis_opengl/bitimage.h"
@@ -730,6 +732,9 @@ static void freeAutoSaveSlot(SAVEGAME_LOC loc)
 	deleteSaveGame_classic(savefile);
 }
 
+// gameTime of the last successful autosave (to rate-limit autoSaveNow())
+static optional<uint32_t> lastAutoSaveGameTime;
+
 static bool doAutoSave(const SavePreviewWriter &writePreview)
 {
 	if (levelChangePending())
@@ -758,6 +763,7 @@ static bool doAutoSave(const SavePreviewWriter &writePreview)
 	if (saveGame(savefile, GTYPE_SAVE_MIDMISSION, true))
 	{
 		writePreview(savegameWithoutExtension(savefile));
+		lastAutoSaveGameTime = gameTime;
 		console(_("AutoSave %s"), savegameWithoutExtension(savefile));
 		return true;
 	}
@@ -768,7 +774,7 @@ static bool doAutoSave(const SavePreviewWriter &writePreview)
 	}
 }
 
-bool autoSave(bool force)
+static bool autoSaveAllowed(bool force)
 {
 	// Bail out if we're running a _true_ multiplayer game or are playing a tutorial/debug/cheating/autogames
 	const DebugInputManager& dbgInputManager = gInputManager.debugManager();
@@ -788,6 +794,41 @@ bool autoSave(bool force)
 	}
 	// (see saveGame())
 	if (levelChangePending())
+	{
+		return false;
+	}
+	return true;
+}
+
+bool autoSaveNow()
+{
+	if (!autoSaveAllowed(false) || GetGameMode() != GS_NORMAL || !gameInitialised
+		|| ResourceLoadingController::instance().active() || !gameStateCaptureSafe())
+	{
+		return false;
+	}
+	constexpr uint32_t minInterval = 60 * GAME_TICKS_PER_SEC;
+	if (lastAutoSaveGameTime.has_value() && gameTime >= lastAutoSaveGameTime.value() && gameTime - lastAutoSaveGameTime.value() < minInterval)
+	{
+		debug(LOG_SAVEGAME, "Skipping autosave: the last one was %u ms of game time ago", gameTime - lastAutoSaveGameTime.value());
+		return false;
+	}
+	// Runs now (gameStateCaptureSafe()), unless earlier captures are still queued: then it runs after them.
+	// (The preview is the next frame drawn: in the background, the first one back.)
+	SavePreviewWriter writePreview = savePreviewCaptureForSave();
+	auto saved = std::make_shared<bool>(false);
+	requestGameStateCapture([saved, writePreview]() { *saved = doAutoSave(writePreview); });
+	return *saved;
+}
+
+void autoSaveGameEnded()
+{
+	lastAutoSaveGameTime.reset();
+}
+
+bool autoSave(bool force)
+{
+	if (!autoSaveAllowed(force))
 	{
 		return false;
 	}

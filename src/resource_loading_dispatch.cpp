@@ -34,6 +34,7 @@
 #include "lib/framework/wzapp.h"
 #include "lib/ivis_opengl/piemode.h"
 #include "lib/sound/audio.h"
+#include "app_lifecycle.h"
 #include "wrappers.h"
 
 #include <chrono>
@@ -63,6 +64,7 @@ void submitResourceLoadingTask(ResourceLoadingTaskFactory taskFactory,
 
 void pumpResourceLoadingHousekeeping(const ResourceLoadingController::FramePolicy& policy)
 {
+	updateDisplaySleep();
 	wzPumpEventsWhileLoading();
 	audio_Update();
 

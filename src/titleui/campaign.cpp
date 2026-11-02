@@ -181,7 +181,7 @@ static int loadCampaignModsAsyncImpl(void* data)
 		}
 		std::string realFilePathAndName = pRealDirStr + realFileName_platformDependent;
 
-		if (PHYSFS_mount(realFilePathAndName.c_str(), "WZTempProcessCamMod", PHYSFS_APPEND) == 0)
+		if (WZ_PHYSFS_mount(realFilePathAndName.c_str(), "WZTempProcessCamMod", PHYSFS_APPEND) == 0)
 		{
 			debug(LOG_ERROR, "Could not mount %s, because: %s.\nPlease delete or move the file specified.", realFilePathAndName.c_str(), WZ_PHYSFS_getLastError());
 			return true; // skip and continue

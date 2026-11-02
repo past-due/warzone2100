@@ -61,6 +61,9 @@
 #include "urlrequest_private.h"
 #include "lib/framework/wzapp.h"
 #include "lib/framework/waitlog.h"
+#if defined(__ANDROID__)
+#include "lib/framework/wzandroid.h"
+#endif
 #include <atomic>
 #include <list>
 #include <algorithm>
@@ -735,6 +738,15 @@ public:
 		//
 		// (This option is ignored by other TLS backends.)
 		curl_easy_setopt(handle, CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_REVOKE_BEST_EFFORT));
+	#endif
+
+	#if defined(__ANDROID__)
+		// OpenSSL has no default CA store on Android: use the platform's, gathered into one bundle file
+		if (const char* caBundle = wzAndroidSystemCABundleFile())
+		{
+			curl_easy_setopt(handle, CURLOPT_CAINFO, caBundle);
+			curl_easy_setopt(handle, CURLOPT_CAPATH, nullptr);
+		}
 	#endif
 
 		return handle;
