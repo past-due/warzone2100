@@ -35,6 +35,10 @@ void	sound_ShutdownLibrary();
 /// Stop (or restart) all audio output, ex. while the app is in the background.
 /// Unlike audio_setPause(), sounds and music keep their state and continue where they were.
 void	sound_SetDevicePaused(bool paused);
+/// Whether the output can be switched between low latency and the system's normal path (Android)
+bool	sound_LowLatencyOutputSupported();
+/// Can be called before the sound library starts, to start with it
+bool	sound_SetLowLatencyOutput(bool lowLatency);
 
 HRTFMode	sound_GetHRTFMode();
 bool	sound_SetHRTFMode(HRTFMode mode);

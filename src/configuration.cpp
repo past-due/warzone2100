@@ -409,6 +409,10 @@ bool loadConfig()
 			war_SetHRTFMode(static_cast<HRTFMode>(hrtfmode_int));
 		}
 	}
+	if (auto value = iniGetBoolOpt("lowLatencyAudio"))
+	{
+		war_SetLowLatencyAudio(value.value());
+	}
 	if (auto value = iniGetIntegerOpt("mapZoom"))
 	{
 		int v = value.value();
@@ -1186,6 +1190,7 @@ bool saveConfig()
 	iniSetInteger("cdvol", (int)(sound_GetMusicVolume() * 100.0));
 	iniSetBool("music_enabled", war_GetMusicEnabled());
 	iniSetInteger("hrtf", static_cast<typename std::underlying_type<HRTFMode>::type>(war_GetHRTFMode()));
+	iniSetBool("lowLatencyAudio", war_GetLowLatencyAudio());
 	iniSetInteger("mapZoom", war_GetMapZoom());
 	iniSetInteger("mapZoomRate", war_GetMapZoomRate());
 	iniSetInteger("radarZoom", war_GetRadarZoom());

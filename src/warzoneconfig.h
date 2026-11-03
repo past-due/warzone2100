@@ -161,6 +161,8 @@ bool war_GetMusicEnabled();
 void war_SetMusicEnabled(bool enabled);
 HRTFMode war_GetHRTFMode();
 void war_SetHRTFMode(HRTFMode mode);
+bool war_GetLowLatencyAudio();
+void war_SetLowLatencyAudio(bool enabled);
 int war_GetMapZoom();
 void war_SetMapZoom(int mapZoom);
 int war_GetMapZoomRate();

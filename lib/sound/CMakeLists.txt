@@ -8,6 +8,10 @@ if(CMAKE_SYSTEM_NAME MATCHES "Darwin")
 	set(_openal_config_required REQUIRED)
 	set(_openal_config_quiet)
 endif()
+if(ANDROID)
+	# OpenAL Soft plays through its SDL3 backend there, and its static library links SDL3::SDL3
+	find_package(SDL3 3.2.0 REQUIRED CONFIG COMPONENTS SDL3)
+endif()
 find_package(OpenAL CONFIG ${_openal_config_quiet} ${_openal_config_required}) # explicitly try via CONFIG mode first
 if (NOT TARGET OpenAL::OpenAL)
 	find_package(OpenAL MODULE REQUIRED)
@@ -46,6 +50,10 @@ target_link_libraries(sound PRIVATE framework nlohmann_json ${OGGVORBIS_LIBRARIE
 target_link_libraries(sound PRIVATE Ogg::ogg Opus::opus)
 target_link_libraries(sound PUBLIC optional-lite)
 target_link_libraries(sound PUBLIC OpenAL::OpenAL)
+if(ANDROID)
+	target_link_libraries(sound PRIVATE SDL3::SDL3)
+	target_compile_definitions(sound PRIVATE WZ_OPENAL_SDL3_BACKEND)
+endif()
 
 # Opusfile
 find_package(Opusfile QUIET)

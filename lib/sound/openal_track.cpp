@@ -51,6 +51,9 @@
 #include "oggvorbis.h"
 #include "openal_error.h"
 #include "openal_device_pause.h"
+#if defined(WZ_OPENAL_SDL3_BACKEND)
+# include <SDL3/SDL_hints.h>
+#endif
 #include "mixer.h"
 #include "openal_info.h"
 #include "oggopus.h"
@@ -107,6 +110,32 @@ static LPALCRESETDEVICESOFT alcResetDeviceSOFT = nullptr;
 #endif
 // The HRTF setting last asked for (ALC_HRTF_SOFT), to keep when the device is reopened. -1 if none.
 static ALCint hrtfSettingAsked = -1;
+#if defined(WZ_OPENAL_SDL3_BACKEND)
+// SDL_HINT_ANDROID_LOW_LATENCY_AUDIO, which SDL reads when it opens the device
+static bool lowLatencyOutput = false;
+#endif
+
+// Attributes for configuring the device, which any attribute left out of a reset goes back to its default for
+static std::vector<ALCint> sound_DeviceAttributes(ALCint hrtfSetting)
+{
+	std::vector<ALCint> attrs;
+#if defined(ALC_SOFT_HRTF)
+	if (hrtfSetting != -1)
+	{
+		attrs.insert(attrs.end(), { ALC_HRTF_SOFT, hrtfSetting });
+	}
+#endif
+#if defined(WZ_OPENAL_SDL3_BACKEND) && defined(ALC_OUTPUT_LIMITER_SOFT)
+	// (OpenAL Soft only limits integer output by default, and float output beyond full scale is clipped further on)
+	attrs.insert(attrs.end(), { ALC_OUTPUT_LIMITER_SOFT, ALC_TRUE });
+#endif
+#if defined(WZ_OPENAL_SDL3_BACKEND)
+	// Android's outputs mix at 48 kHz, and SDL would otherwise open the device at 44.1 kHz for Android to resample
+	attrs.insert(attrs.end(), { ALC_FREQUENCY, 48000 });
+#endif
+	attrs.push_back(0);
+	return attrs;
+}
 
 // Reopening the device when its output is gone (ex. headphones unplugged, or a USB headset removed), which otherwise
 // leaves the game silent: ALC_EXT_disconnect reports it, and ALC_SOFT_reopen_device (OpenAL Soft 1.22+) moves the device
@@ -376,6 +405,9 @@ bool sound_InitLibrary(HRTFMode hrtf)
 	}
 
 	// Open default device
+#if defined(WZ_OPENAL_SDL3_BACKEND)
+	SDL_SetHint(SDL_HINT_ANDROID_LOW_LATENCY_AUDIO, (lowLatencyOutput) ? "1" : "0");
+#endif
 	device = alcOpenDevice(nullptr);
 
 	if (!device)
@@ -418,7 +450,8 @@ bool sound_InitLibrary(HRTFMode hrtf)
 	ssprintf(buf, "OpenAL Device Name: %s", deviceName);
 	addDumpInfo(buf);
 
-	context = alcCreateContext(device, nullptr);		//NULL was contextAttributes
+	const std::vector<ALCint> contextAttrs = sound_DeviceAttributes(-1);
+	context = alcCreateContext(device, contextAttrs.data());
 	if (!context)
 	{
 		debug(LOG_ERROR, "Couldn't open audio context.");
@@ -582,14 +615,11 @@ bool sound_SetHRTFMode(HRTFMode mode)
 	{
 		ALCint hrtfSetting = HRTFModeToALCint(mode);
 
-		ALCint attrs[] = {
-			ALC_HRTF_SOFT, hrtfSetting, /* configure HRTF */
-			0 /* end of list */
-		};
+		const std::vector<ALCint> attrs = sound_DeviceAttributes(hrtfSetting);
 		if (alcResetDeviceSOFT)
 		{
 			ASSERT(device, "device is null");
-			if (!alcResetDeviceSOFT(device, attrs))
+			if (!alcResetDeviceSOFT(device, attrs.data()))
 			{
 				debug(LOG_ERROR, "Failed to reset device: %s\n", alcGetString(device, alcGetError(device)));
 				return false;
@@ -658,6 +688,43 @@ void sound_SetDevicePaused(bool paused)
 	}
 }
 
+bool sound_LowLatencyOutputSupported()
+{
+#if defined(WZ_OPENAL_SDL3_BACKEND) && defined(ALC_SOFT_HRTF)
+	return openal_initialized && alcResetDeviceSOFT != nullptr;
+#else
+	return false;
+#endif
+}
+
+bool sound_SetLowLatencyOutput(bool lowLatency)
+{
+#if defined(WZ_OPENAL_SDL3_BACKEND) && defined(ALC_SOFT_HRTF)
+	const bool changed = (lowLatency != lowLatencyOutput);
+	lowLatencyOutput = lowLatency;
+	if (!openal_initialized || !changed)
+	{
+		return true;
+	}
+	if (!alcResetDeviceSOFT)
+	{
+		return false;
+	}
+	// (the reset reopens SDL's stream, and with it the device, which reads the hint)
+	SDL_SetHint(SDL_HINT_ANDROID_LOW_LATENCY_AUDIO, (lowLatency) ? "1" : "0");
+	const std::vector<ALCint> attrs = sound_DeviceAttributes(hrtfSettingAsked);
+	if (!alcResetDeviceSOFT(device, attrs.data()))
+	{
+		debug(LOG_ERROR, "Failed to reset device: %s", alcGetString(device, alcGetError(device)));
+		return false;
+	}
+	return true;
+#else
+	(void)lowLatency;
+	return false;
+#endif
+}
+
 /** Deletes the given sample and performs additional OpenAL cleanup procedures.
  *  \param sample iterator to the current sample in the list which you want to delete, invalidated upon return
  */
@@ -715,13 +782,8 @@ static void sound_ReopenDeviceIfNeeded()
 		return;
 	}
 	// (Tried again every second, until an output is available)
-#if defined(ALC_SOFT_HRTF)
-	const ALCint hrtfAttrs[] = { ALC_HRTF_SOFT, hrtfSettingAsked, 0 };
-	const ALCint *attrs = (hrtfSettingAsked != -1) ? hrtfAttrs : nullptr;
-#else
-	const ALCint *attrs = nullptr;
-#endif
-	if (alcReopenDeviceSOFT_func(device, nullptr, attrs))
+	const std::vector<ALCint> attrs = sound_DeviceAttributes(hrtfSettingAsked);
+	if (alcReopenDeviceSOFT_func(device, nullptr, attrs.data()))
 	{
 		deviceDisconnected = false;
 		debug(LOG_INFO, "Reopened the audio device: %s", alcGetString(device, ALC_DEVICE_SPECIFIER));

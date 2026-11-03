@@ -15,6 +15,10 @@
       "platform": "uwp"
     },
     {
+      "name": "sdl3",
+      "platform": "android"
+    },
+    {
       "name": "vcpkg-cmake",
       "host": true
     },

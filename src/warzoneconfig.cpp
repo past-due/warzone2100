@@ -81,6 +81,7 @@ struct WARZONE_GLOBALS
 	bool ColouredCursor = true;
 	bool MusicEnabled = true;
 	HRTFMode hrtfMode = HRTFMode::Auto;
+	bool lowLatencyAudio = false;
 	int mapZoom = STARTDISTANCE;
 	int mapZoomRate = MAP_ZOOM_RATE_DEFAULT;
 	int radarZoom = DEFAULT_RADARZOOM;
@@ -524,6 +525,16 @@ void war_SetHRTFMode(HRTFMode mode)
 {
 	warGlobs.hrtfMode = mode;
 	ActivityManager::instance().changedSetting("hrtfMode", std::to_string(static_cast<typename std::underlying_type<HRTFMode>::type>(mode)));
+}
+
+bool war_GetLowLatencyAudio()
+{
+	return warGlobs.lowLatencyAudio;
+}
+
+void war_SetLowLatencyAudio(bool enabled)
+{
+	warGlobs.lowLatencyAudio = enabled;
 }
 
 int war_GetMapZoom()

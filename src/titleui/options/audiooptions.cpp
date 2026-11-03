@@ -48,6 +48,16 @@ OptionInfo::AvailabilityResult HRTFSupported(const OptionInfo&)
 	return result;
 }
 
+#if defined(__ANDROID__)
+static OptionInfo::AvailabilityResult LowLatencyOutputSupported(const OptionInfo&)
+{
+	OptionInfo::AvailabilityResult result;
+	result.available = sound_LowLatencyOutputSupported();
+	result.localizedUnavailabilityReason = _("Audio output is not available");
+	return result;
+}
+#endif
+
 static void doOpenMusicManager(const std::shared_ptr<W_SCREEN>& currentScreen)
 {
 	switch (GetGameMode())
@@ -161,6 +171,32 @@ std::shared_ptr<OptionsForm> makeAudioOptionsForm()
 		);
 		result->addOption(optionInfo, valueChanger, true);
 	}
+#if defined(__ANDROID__)
+	{
+		auto optionInfo = OptionInfo("audio.lowLatency", N_("Low-Latency Output"), N_("Plays sounds sooner, but on many devices skips the device's own sound processing, which can make built-in speakers sound thinner."));
+		optionInfo.addAvailabilityCondition(LowLatencyOutputSupported);
+		auto valueChanger = OptionsToggleSwitch::make(
+			[]() {
+				OptionChoices<bool> result;
+				result.choices = {
+					{ _("Off"), "", false },
+					{ _("On"), "", true },
+				};
+				result.setCurrentIdxForValue(war_GetLowLatencyAudio());
+				return result;
+			},
+			[](const auto& newValue) -> bool {
+				if (!sound_SetLowLatencyOutput(newValue))
+				{
+					return false;
+				}
+				war_SetLowLatencyAudio(newValue);
+				return true;
+			}, true
+		);
+		result->addOption(optionInfo, valueChanger, true);
+	}
+#endif
 	{
 		auto optionInfo = OptionInfo("interface.video.subtitles", N_("Subtitles"), N_("Whether to display subtitles for video sequences."));
 		auto valueChanger = OptionsToggleSwitch::make(

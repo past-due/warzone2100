@@ -50,6 +50,7 @@
 #include "lib/sound/audio_id.h"
 #include "lib/sound/cdaudio.h"
 #include "lib/sound/mixer.h"
+#include "lib/sound/tracklib.h"
 
 #include "init.h"
 #include "titleui/menuscene/menuscene.h"
@@ -1146,6 +1147,7 @@ bool systemInitialise(unsigned int horizScalePercentage, unsigned int vertScaleP
 		return false;
 	}
 
+	sound_SetLowLatencyOutput(war_GetLowLatencyAudio());
 	if (!audio_Init(droidAudioTrackStopped, war_GetHRTFMode(), war_getSoundEnabled()))
 	{
 		debug(LOG_SOUND, "Continuing without audio");
