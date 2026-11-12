@@ -178,6 +178,12 @@ the CI -> GitHub integration breaks).
       - [x] **Make sure you are viewing the build for the _tag_ you just made**
       - [x] Select the `Package Universal Binary` job
       - [x] Scroll down to the `Output Build Info` step(s), which output the SHA512 at the bottom of their output.
+   - [x] Download the Android builds from the draft release:
+      - [x] `warzone2100_android_arm64-v8a.apk`
+      - [x] `warzone2100_android_x86_64.apk`
+      - [x] `warzone2100_android_universal.apk`
+   - [x] Verify each APK's build attestation and signing certificate, as described in [/platforms/android/README.md](/platforms/android/README.md#verifying-the-apks).
+      - [x] **Make sure the certificate is the one for `net.wz2100.warzone2100`, not the development builds' (`.dev`)**
    - [x] Download the tag's source tarball from the draft release:
       - [x] `warzone2100_src.tar.xz`
    - [x] Verify the SHA512 hash towards the end of the most recent [`workflow_run` Ubuntu workflow's](https://github.com/Warzone2100/warzone2100/actions?query=workflow%3AUbuntu+event%3Aworkflow_run) ("Package Source" job) log matches the file you downloaded.

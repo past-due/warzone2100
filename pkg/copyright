@@ -508,7 +508,10 @@ Copyright: Ben Latimore
            Guangcong Luo
 License: CC0
 
-Files: .ci/vcpkg/android-reproducible/reproducible.cmake
+Files: .ci/githubactions/android_check_signed_apk.py
+       .ci/githubactions/android_settings.sh
+       .ci/githubactions/android_sign_apks.sh
+       .ci/vcpkg/android-reproducible/reproducible.cmake
        cmake/WZReproducibleSourcePaths.cmake
        cmake/WZVcpkgShaderTools.cmake
        data/base/menuscene/*
@@ -692,6 +695,7 @@ Files: .ci/vcpkg/android-reproducible/reproducible.cmake
        platforms/android/cmake/StageAndroidAssets.cmake
        platforms/android/gradle.properties
        platforms/android/settings.gradle.kts
+       platforms/android/signing/make_mldsa_key.py
        platforms/android/tools/device_checks.sh
        src/app_lifecycle.*
        src/bloom_pass.*

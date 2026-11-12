@@ -1,0 +1,659 @@
+name: Android
+
+on:
+  push:
+    branches-ignore:
+      - 'l10n_**' # Push events to translation service branches (that begin with "l10n_")
+  pull_request:
+    # Match all pull requests...
+    paths-ignore:
+      # Except some text-only files / documentation
+      - 'ChangeLog'
+      # Except those that only include changes to stats
+      - 'data/base/stats/**'
+      - 'data/mp/stats/**'
+      - 'data/mp/multiplay/script/functions/camTechEnabler.js'
+      # Linux-specific example scripts
+      - 'doc/hosting/linux_scripts/**'
+  # Support running after "Draft Tag Release" workflow completes, as part of automated release process
+  workflow_run:
+    workflows: ["Draft Tag Release"]
+    push:
+      tags:
+        - '*'
+    types:
+      - completed
+
+# Each ABI is built in its own job (android-build), in parallel. Then one job (android-package) packages
+# all the APKs from their staged outputs (Gradle's -Pwz.packageOnly=true): each per-ABI APK on its own, the
+# universal one from all of them.
+# The APKs are unsigned. In the official repository, sign-android then signs them in its own job and environment:
+# tag release builds with the release key set (then upload-release-assets attaches them to the draft release), and
+# master builds with the dev key set (as CI artifacts).
+
+jobs:
+  android-build:
+    strategy:
+      matrix:
+        abi: ['arm64-v8a', 'x86_64']
+      fail-fast: false
+    name: '${{ matrix.abi }}'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    if: "!contains(github.event.head_commit.message, '[ci skip]')"
+    env:
+      WZ_ABI: ${{ matrix.abi }}
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+        path: 'src'
+        persist-credentials: false
+    - name: Configure Repo Checkout
+      id: checkout-config
+      working-directory: '${{ github.workspace }}/src'
+      env:
+        WORKFLOW_RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        WORKFLOW_RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      run: |
+        . .ci/githubactions/checkout_config.sh
+    - name: Prepare Git Repo for autorevision
+      working-directory: '${{ github.workspace }}/src'
+      run: cmake -P .ci/githubactions/prepare_git_repo.cmake
+    - name: Init Git Submodules
+      working-directory: '${{ github.workspace }}/src'
+      run: git submodule update --init --recursive
+    - name: Free Disk Space
+      run: |
+        # Each ABI needs about 10 GB (dependencies, build tree, staged data), so remove large unused toolchains
+        df -h /
+        sudo rm -rf /usr/share/dotnet /usr/local/.ghcup /opt/ghc /usr/share/swift /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+        df -h /
+    - name: Generate Settings
+      working-directory: '${{ github.workspace }}/src'
+      env:
+        WZ_PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        . .ci/githubactions/android_settings.sh
+        # vcpkg binary cache (see "Cache vcpkg dependencies")
+        echo "VCPKG_BINARYCACHE_DIR=${GITHUB_WORKSPACE}/vcpkg_cache" >> "${GITHUB_ENV}"
+        echo "VCPKG_BINARY_SOURCES=clear;files,${GITHUB_WORKSPACE}/vcpkg_cache,readwrite" >> "${GITHUB_ENV}"
+    - name: Install Host Tools
+      run: |
+        sudo apt-get -u update
+        # Ninja, 7-Zip (7zz, for reproducible archives), gettext, and vcpkg's build prerequisites.
+        # (glslc and spirv-opt come from vcpkg, see vcpkg.json)
+        DEBIAN_FRONTEND=noninteractive sudo apt-get -y install ninja-build 7zip gettext autoconf autoconf-archive automake libtool pkg-config nasm
+        7zz i | head -n 3 || true
+    - uses: actions/setup-java@v5
+      with:
+        distribution: 'temurin'
+        java-version: '21'
+    - name: Install Android SDK Packages
+      run: |
+        SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+        yes | "${SDKMANAGER}" --licenses > /dev/null || true
+        "${SDKMANAGER}" --install ${WZ_ANDROID_SDK_PACKAGES} > /dev/null
+        ls "${ANDROID_HOME}/ndk"
+    - name: Validate Gradle Wrapper
+      working-directory: '${{ github.workspace }}/src/platforms/android'
+      run: |
+        # The wrapper JAR runs first, before any other check: it must be Gradle's own
+        GRADLE_VERSION="$(sed -n 's|^distributionUrl=.*/gradle-\([0-9.]*\)-bin\.zip$|\1|p' gradle/wrapper/gradle-wrapper.properties)"
+        EXPECTED_SHA256="$(curl -fsSL --retry 3 "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-wrapper.jar.sha256")"
+        echo "${EXPECTED_SHA256}  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
+    - name: Setup vcpkg
+      run: |
+        # At the baseline the manifest pins (vcpkg.json "builtin-baseline"), like the other Android builds
+        VCPKG_BASELINE="$(jq -r '."builtin-baseline"' "${GITHUB_WORKSPACE}/src/vcpkg.json")"
+        echo "vcpkg baseline: ${VCPKG_BASELINE}"
+        git clone -q https://github.com/microsoft/vcpkg.git "${GITHUB_WORKSPACE}/vcpkg"
+        git -C "${GITHUB_WORKSPACE}/vcpkg" checkout -q "${VCPKG_BASELINE}"
+        "${GITHUB_WORKSPACE}/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+        echo "VCPKG_ROOT=${GITHUB_WORKSPACE}/vcpkg" >> "${GITHUB_ENV}"
+    - name: Cache vcpkg dependencies
+      id: vcpkg-cache
+      # Not for tag release builds: releases build all their dependencies from source
+      if: success() && !(github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Draft Tag Release')
+      uses: actions/cache@v5
+      with:
+        path: ${{ env.VCPKG_BINARYCACHE_DIR }}
+        key: ${{ runner.os }}-android-${{ matrix.abi }}-ndk${{ env.WZ_ANDROID_NDK_VERSION }}-${{ hashFiles('src/vcpkg.json') }}-${{ hashFiles('src/.ci/vcpkg/**') }}-${{ hashFiles('src/platforms/android/**/*.gradle.kts', 'src/platforms/android/gradle.properties', 'src/.github/workflows/CI_android.yml') }}
+        restore-keys: |
+          ${{ runner.os }}-android-${{ matrix.abi }}-ndk${{ env.WZ_ANDROID_NDK_VERSION }}-${{ hashFiles('src/vcpkg.json') }}-${{ hashFiles('src/.ci/vcpkg/**') }}-
+          ${{ runner.os }}-android-${{ matrix.abi }}-ndk${{ env.WZ_ANDROID_NDK_VERSION }}-${{ hashFiles('src/vcpkg.json') }}-
+          ${{ runner.os }}-android-${{ matrix.abi }}-ndk${{ env.WZ_ANDROID_NDK_VERSION }}-
+    - name: Build
+      working-directory: '${{ github.workspace }}/src/platforms/android'
+      run: |
+        # The native game, data and build manifest for this ABI, staged for packaging (stageNative), and its debug symbols.
+        # The JVM unit tests run once, with arm64-v8a.
+        TASKS="stageNative packageDebugSymbols"
+        if [ "${WZ_ABI}" = "arm64-v8a" ]; then
+          TASKS="${TASKS} testDebugUnitTest"
+        fi
+        echo "::add-matcher::${GITHUB_WORKSPACE}/src/.ci/githubactions/pattern_matchers/clang.json"
+        ./gradlew --no-daemon --console=plain ${TASKS} -Pwz.abis="${WZ_ABI}" ${WZ_GRADLE_PROPS}
+        echo "::remove-matcher owner=clang::"
+    - name: Prune the vcpkg cache
+      # Before a new cache is saved: vcpkg never removes packages, and restore-keys brings an older cache's along
+      if: success() && steps.vcpkg-cache.outputs.cache-hit != 'true'
+      run: |
+        VCPKG_DB="${GITHUB_WORKSPACE}/src/platforms/android/app/build/wz/native/${WZ_ABI}/vcpkg_installed/vcpkg"
+        # (the cache names each package's archive after its ABI hash)
+        grep -rhoP '^Abi: \K[0-9a-f]+' "${VCPKG_DB}/status" "${VCPKG_DB}/updates" | sort -u > "${RUNNER_TEMP}/used_packages.txt" || true
+        if [ -s "${RUNNER_TEMP}/used_packages.txt" ]; then
+          find "${VCPKG_BINARYCACHE_DIR}" -name '*.zip' | grep -vFf "${RUNNER_TEMP}/used_packages.txt" | xargs -r rm -v || true
+        fi
+        du -sh "${VCPKG_BINARYCACHE_DIR}"
+    - name: Upload vcpkg logs (on failure)
+      uses: actions/upload-artifact@v7
+      if: failure()
+      with:
+        name: failure_android_${{ matrix.abi }}_vcpkg_logs
+        path: |
+          ${{ github.workspace }}/vcpkg/buildtrees/*/*.log
+          ${{ github.workspace }}/src/platforms/android/app/build/wz/native/${{ matrix.abi }}/vcpkg_installed/vcpkg/issue_body.md
+        if-no-files-found: 'warn'
+        retention-days: 1
+    - name: Log Build Outputs
+      working-directory: '${{ github.workspace }}/src/platforms/android/app/build'
+      run: |
+        ls -l wz/jniLibs/*/ wz/assets/buildmanifest/ wz/sdl-java/ outputs/debug-symbols/
+        sha256sum wz/jniLibs/*/libmain.so wz/assets/data/*.wz
+    #####################################################
+    # Upload build artifacts
+    #####################################################
+    - name: 'Upload Artifact - (Staged for packaging)'
+      uses: actions/upload-artifact@v7
+      with:
+        # Only for the android-package job
+        name: android_staged_${{ matrix.abi }}
+        path: |
+          ${{ github.workspace }}/src/platforms/android/app/build/wz/jniLibs
+          ${{ github.workspace }}/src/platforms/android/app/build/wz/assets
+          ${{ github.workspace }}/src/platforms/android/app/build/wz/sdl-java
+        if-no-files-found: 'error'
+        retention-days: 1
+    - name: 'Upload Artifact - (Debug Symbols)'
+      uses: actions/upload-artifact@v7
+      if: success() && (github.repository == 'Warzone2100/warzone2100')
+      with:
+        name: warzone2100_android_${{ matrix.abi }}_DEBUGSYMBOLS
+        path: '${{ github.workspace }}/src/platforms/android/app/build/outputs/debug-symbols/warzone2100_android_${{ matrix.abi }}.DEBUGSYMBOLS.7z'
+        if-no-files-found: 'error'
+
+  android-package:
+    name: 'Package APKs'
+    needs: android-build
+    permissions:
+      contents: read
+      # needed to generate artifact attestations, see: https://docs.github.com/en/actions/security-guides/using-artifact-attestations-to-establish-provenance-for-builds
+      id-token: write
+      attestations: write
+    runs-on: ubuntu-24.04
+    env:
+      # Every ABI built by android-build
+      WZ_ABIS: 'arm64-v8a x86_64'
+    outputs:
+      WZ_GITHUB_REF: ${{ steps.checkout-config.outputs.WZ_GITHUB_REF }}
+      WZ_GITHUB_SHA: ${{ steps.checkout-config.outputs.WZ_GITHUB_SHA }}
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+        path: 'src'
+        persist-credentials: false
+    - name: Configure Repo Checkout
+      id: checkout-config
+      working-directory: '${{ github.workspace }}/src'
+      env:
+        WORKFLOW_RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        WORKFLOW_RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      run: |
+        . .ci/githubactions/checkout_config.sh
+    - name: Prepare Git Repo for autorevision
+      # (Gradle reads the origin and commit date, for the applicationId and the build manifest)
+      working-directory: '${{ github.workspace }}/src'
+      run: cmake -P .ci/githubactions/prepare_git_repo.cmake
+    - name: Generate Settings
+      working-directory: '${{ github.workspace }}/src'
+      env:
+        WZ_PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        . .ci/githubactions/android_settings.sh
+    - uses: actions/setup-java@v5
+      with:
+        distribution: 'temurin'
+        java-version: '21'
+    - name: Install Android SDK Packages
+      run: |
+        SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+        yes | "${SDKMANAGER}" --licenses > /dev/null || true
+        "${SDKMANAGER}" --install ${WZ_ANDROID_SDK_PACKAGES} > /dev/null
+    - name: Validate Gradle Wrapper
+      working-directory: '${{ github.workspace }}/src/platforms/android'
+      run: |
+        GRADLE_VERSION="$(sed -n 's|^distributionUrl=.*/gradle-\([0-9.]*\)-bin\.zip$|\1|p' gradle/wrapper/gradle-wrapper.properties)"
+        EXPECTED_SHA256="$(curl -fsSL --retry 3 "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-wrapper.jar.sha256")"
+        echo "${EXPECTED_SHA256}  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
+    - name: Download Staged Builds
+      uses: actions/download-artifact@v8
+      with:
+        pattern: 'android_staged_*'
+        path: '${{ github.workspace }}/staged'
+    - name: Check Staged Builds
+      run: |
+        # Every ABI's build stages the same game data (only the build manifests and the native libraries differ)
+        FIRST_ABI=""
+        for abi in ${WZ_ABIS}; do
+          if [ -z "${FIRST_ABI}" ]; then
+            FIRST_ABI="${abi}"
+          elif ! diff -r --exclude=buildmanifest "${GITHUB_WORKSPACE}/staged/android_staged_${FIRST_ABI}/assets" "${GITHUB_WORKSPACE}/staged/android_staged_${abi}/assets"; then
+            echo "::error ::The game data staged by the ${abi} build differs from the ${FIRST_ABI} build's"
+            exit 1
+          fi
+        done
+    - name: Package
+      working-directory: '${{ github.workspace }}/src/platforms/android'
+      run: |
+        # Each per-ABI APK is packaged on its own, from its ABI's outputs only, so it's the same file a build of
+        # just that ABI from source gives. Packaged together, AGP's ABI splits would all carry every ABI's build
+        # manifest, as assets aren't split by ABI.
+        # The universal APK is packaged from all of them.
+        WZ_DIR="${GITHUB_WORKSPACE}/src/platforms/android/app/build/wz"
+        OUT_DIR="${GITHUB_WORKSPACE}/apks"
+        mkdir -p "${OUT_DIR}"
+        # Lays out the staged outputs of the given ABIs for packaging
+        stage_abis() {
+          rm -rf "${WZ_DIR}/jniLibs" "${WZ_DIR}/assets" "${WZ_DIR}/sdl-java"
+          mkdir -p "${WZ_DIR}"
+          local first="$1"
+          cp -a "${GITHUB_WORKSPACE}/staged/android_staged_${first}/." "${WZ_DIR}/"
+          for abi in "${@:2}"; do
+            cp -a "${GITHUB_WORKSPACE}/staged/android_staged_${abi}/jniLibs/${abi}" "${WZ_DIR}/jniLibs/"
+            cp -a "${GITHUB_WORKSPACE}/staged/android_staged_${abi}/assets/buildmanifest/${abi}.buildmanifest" "${WZ_DIR}/assets/buildmanifest/"
+          done
+        }
+        package() {
+          ./gradlew --no-daemon --console=plain assembleRelease -Pwz.packageOnly=true -Pwz.abis="$(echo "$@" | tr ' ' ',')" ${WZ_GRADLE_PROPS}
+        }
+        echo "::group::universal"
+        stage_abis ${WZ_ABIS}
+        package ${WZ_ABIS}
+        cp app/build/outputs/wz/warzone2100_android_universal.apk "${OUT_DIR}/"
+        # The version file (the same from every run), published with the release
+        cp app/build/outputs/wz/warzone2100_android_version.json "${OUT_DIR}/"
+        echo "::endgroup::"
+        for abi in ${WZ_ABIS}; do
+          echo "::group::${abi}"
+          stage_abis "${abi}"
+          package "${abi}"
+          cp "app/build/outputs/wz/warzone2100_android_${abi}.apk" "${OUT_DIR}/"
+          echo "::endgroup::"
+        done
+    - name: Check APKs
+      working-directory: '${{ github.workspace }}/apks'
+      run: |
+        BUILD_TOOLS="${ANDROID_HOME}/build-tools/${WZ_ANDROID_BUILD_TOOLS}"
+        expected="warzone2100_android_universal.apk"
+        for abi in ${WZ_ABIS}; do expected="${expected} warzone2100_android_${abi}.apk"; done
+        for apk in ${expected}; do
+          if [ ! -f "${apk}" ]; then
+            echo "::error ::Missing ${apk}"
+            exit 1
+          fi
+          echo "::group::${apk}"
+          # Uncompressed native libraries and data must be aligned: 16 KB pages for .so files, 4 bytes otherwise
+          "${BUILD_TOOLS}/zipalign" -c -P 16 4 "${apk}"
+          "${BUILD_TOOLS}/aapt2" dump badging "${apk}" | grep -E "^(package|application-label|minSdkVersion|targetSdkVersion|native-code):"
+          echo "SHA256: $(sha256sum "${apk}" | cut -d ' ' -f 1)"
+          echo "Size (bytes): $(stat -c %s "${apk}")"
+          echo "::endgroup::"
+        done
+        cat warzone2100_android_version.json
+        ls -l
+    - name: Check for files F-Droid's scanner deletes
+      working-directory: '${{ github.workspace }}/src'
+      run: |
+        # F-Droid's scanner deletes every .apk file, which would make the tree count as modified (build_tools/autorevision.cmake)
+        if [ -n "$(git ls-files '*.apk')" ]; then
+          echo "::error ::Tracked .apk files, which F-Droid's scanner deletes:"
+          git ls-files '*.apk'
+          exit 1
+        fi
+    - name: Test the APK parser
+      working-directory: '${{ github.workspace }}/src'
+      run: |
+        # Fixtures signed by apksigner with fresh throwaway keys (they aren't committed), checked against apksigner's own verifier
+        DEBIAN_FRONTEND=noninteractive sudo apt-get -y install libsodium-dev
+        # (for the ML-DSA test key)
+        python3 -m venv "${RUNNER_TEMP}/fixtures-venv"
+        "${RUNNER_TEMP}/fixtures-venv/bin/pip" install --quiet cryptography==51.0.1
+        FIXTURES="${RUNNER_TEMP}/apkinfo-fixtures"
+        BUILD_TOOLS="${ANDROID_HOME}/build-tools/${WZ_ANDROID_BUILD_TOOLS}" PYTHON="${RUNNER_TEMP}/fixtures-venv/bin/python" \
+          sh tests/data/apkinfo/make_fixtures.sh "${FIXTURES}"
+        c++ -std=c++17 -O1 -Wall -Wextra -Werror -I. -I3rdparty/optional-lite/include \
+          tests/apkinfo_test.cpp src/buildprovenance/wzapkinfo.cpp src/buildprovenance/wzkeyedhash.cpp \
+          "-DWZ_APKINFO_FIXTURES_DIR=\"${FIXTURES}\"" -lsodium -o "${RUNNER_TEMP}/apkinfo_test"
+        "${RUNNER_TEMP}/apkinfo_test"
+    #####################################################
+    # Upload build artifacts
+    #####################################################
+    - name: 'Upload Artifact - (Unsigned APKs)'
+      uses: actions/upload-artifact@v7
+      with:
+        name: warzone2100_android_unsigned
+        path: |
+          ${{ github.workspace }}/apks/*.apk
+          ${{ github.workspace }}/apks/warzone2100_android_version.json
+        # (APKs are zip files whose large entries are stored uncompressed on purpose)
+        compression-level: 1
+        if-no-files-found: 'error'
+    #####################################################
+    # Generate artifact attestations
+    #####################################################
+    - name: 'Generate artifact attestation - (Unsigned APKs)'
+      # Run on push to master branch (development build), or tag release automation build
+      if: success() && ((github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Draft Tag Release'))
+      uses: actions/attest-build-provenance@v3
+      continue-on-error: true
+      with:
+        subject-path: |
+          ${{ github.workspace }}/apks/*.apk
+          ${{ github.workspace }}/apks/warzone2100_android_version.json
+
+  sign-android:
+    # Signs the APKs: tag release builds with the release key set (environment "sign_android"), builds of the master
+    # branch with the dev key set ("sign_android_dev"). Only in the official repository, and only once the environment
+    # is set up (its WZ_ANDROID_SIGNER_SHA256 variable is set). Otherwise nothing is signed, and nothing is uploaded to a
+    # release.
+    #
+    # Each environment needs:
+    #   secrets:   WZ_ANDROID_SIGNING_KEYS (the key set, a base64-encoded tar.gz), WZ_ANDROID_SIGNING_PASS
+    #   variables: WZ_ANDROID_SIGNER_SHA256 (K0's certificate SHA-256), WZ_ANDROID_SIGNER_PQC_SHA256 (the ML-DSA
+    #              key's certificate SHA-256)
+    #
+    # Like the other signing jobs, it runs nothing the build produced: the SDK's apksigner, and scripts from a fresh
+    # checkout (of the default branch, for tag release builds).
+    name: 'Sign APKs (${{ (github.event_name == ''workflow_run'') && ''release'' || ''dev'' }})'
+    needs: android-package
+    permissions:
+      contents: read
+      # needed to verify and generate artifact attestations
+      id-token: write
+      attestations: write
+    runs-on: ubuntu-24.04
+    environment: ${{ (github.event_name == 'workflow_run') && 'sign_android' || 'sign_android_dev' }}
+    if: success() && (github.repository == 'Warzone2100/warzone2100') && ((github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Draft Tag Release') || (github.event_name == 'push' && github.ref == 'refs/heads/master'))
+    outputs:
+      signedfiles: ${{ steps.output-result.outputs.signedfiles }}
+    steps:
+    - name: Check Signing Configuration
+      if: vars.WZ_ANDROID_SIGNER_SHA256 == ''
+      run: |
+        echo "::warning ::The signing environment isn't set up (no WZ_ANDROID_SIGNER_SHA256 variable): the APKs stay unsigned"
+    - uses: actions/checkout@v6
+      if: success() && vars.WZ_ANDROID_SIGNER_SHA256 != ''
+      with:
+        fetch-depth: 1
+        path: 'src'
+        persist-credentials: false
+    - name: Generate Settings
+      if: success() && vars.WZ_ANDROID_SIGNER_SHA256 != ''
+      working-directory: '${{ github.workspace }}/src'
+      run: |
+        . .ci/githubactions/android_settings.sh
+    - uses: actions/setup-java@v5
+      if: success() && vars.WZ_ANDROID_SIGNER_SHA256 != ''
+      with:
+        distribution: 'temurin'
+        java-version: '21'
+    - name: Install Android SDK Build-Tools
+      if: success() && vars.WZ_ANDROID_SIGNER_SHA256 != ''
+      run: |
+        SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+        yes | "${SDKMANAGER}" --licenses > /dev/null || true
+        "${SDKMANAGER}" --install "build-tools;${WZ_ANDROID_BUILD_TOOLS}" > /dev/null
+        echo "BUILD_TOOLS=${ANDROID_HOME}/build-tools/${WZ_ANDROID_BUILD_TOOLS}" >> "${GITHUB_ENV}"
+    - name: Download Unsigned APKs
+      if: success() && vars.WZ_ANDROID_SIGNER_SHA256 != ''
+      uses: actions/download-artifact@v8
+      with:
+        name: warzone2100_android_unsigned
+        path: '${{ github.workspace }}/unsigned'
+    - name: Verify Unsigned APKs
+      if: success() && vars.WZ_ANDROID_SIGNER_SHA256 != ''
+      working-directory: '${{ github.workspace }}/unsigned'
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        # Each one must be attested as built by this workflow, in this repository, in a run for this same commit of the
+        # repository (GITHUB_SHA: for tag release builds, the default branch's, as for every job of this run)
+        ls -l
+        for file in *.apk warzone2100_android_version.json; do
+          echo "::group::${file}"
+          gh attestation verify "${file}" --repo "${GITHUB_REPOSITORY}" \
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/CI_android.yml" \
+            --source-digest "${GITHUB_SHA}" --deny-self-hosted-runners
+          echo "::endgroup::"
+        done
+    - name: Sign APKs
+      id: sign
+      if: success() && vars.WZ_ANDROID_SIGNER_SHA256 != ''
+      env:
+        WZ_ANDROID_SIGNING_KEYS: ${{ secrets.WZ_ANDROID_SIGNING_KEYS }}
+        WZ_ANDROID_SIGNING_PASS: ${{ secrets.WZ_ANDROID_SIGNING_PASS }}
+        WZ_ANDROID_SIGNER_SHA256: ${{ vars.WZ_ANDROID_SIGNER_SHA256 }}
+        WZ_ANDROID_SIGNER_PQC_SHA256: ${{ vars.WZ_ANDROID_SIGNER_PQC_SHA256 }}
+      run: |
+        "${GITHUB_WORKSPACE}/src/.ci/githubactions/android_sign_apks.sh" "${GITHUB_WORKSPACE}/unsigned" "${GITHUB_WORKSPACE}/signed"
+        # The version file is the same signed or not (published with the release)
+        cp "${GITHUB_WORKSPACE}/unsigned/warzone2100_android_version.json" "${GITHUB_WORKSPACE}/signed/"
+        ls -l "${GITHUB_WORKSPACE}/signed"
+    - name: 'Generate artifact attestations - (Signed APKs)'
+      if: (steps.sign.outcome == 'success')
+      uses: actions/attest-build-provenance@v3
+      with:
+        subject-path: '${{ github.workspace }}/signed/*.apk'
+    #####################################################
+    # Upload the signed APKs: one artifact each, so testers download only the one they need
+    #####################################################
+    - name: 'Upload Artifact - (Signed APK, universal)'
+      if: (steps.sign.outcome == 'success')
+      uses: actions/upload-artifact@v7
+      with:
+        name: warzone2100_android_universal_signed
+        path: '${{ github.workspace }}/signed/warzone2100_android_universal.apk'
+        compression-level: 0
+        if-no-files-found: 'error'
+    - name: 'Upload Artifact - (Signed APK, arm64-v8a)'
+      if: (steps.sign.outcome == 'success')
+      uses: actions/upload-artifact@v7
+      with:
+        name: warzone2100_android_arm64-v8a_signed
+        path: '${{ github.workspace }}/signed/warzone2100_android_arm64-v8a.apk'
+        compression-level: 0
+        if-no-files-found: 'error'
+    - name: 'Upload Artifact - (Signed APK, x86_64)'
+      if: (steps.sign.outcome == 'success')
+      uses: actions/upload-artifact@v7
+      with:
+        name: warzone2100_android_x86_64_signed
+        path: '${{ github.workspace }}/signed/warzone2100_android_x86_64.apk'
+        compression-level: 0
+        if-no-files-found: 'error'
+    - name: 'Upload Artifact - (Version file, for the release)'
+      if: (steps.sign.outcome == 'success') && (github.event_name == 'workflow_run')
+      uses: actions/upload-artifact@v7
+      with:
+        name: warzone2100_android_version
+        path: '${{ github.workspace }}/signed/warzone2100_android_version.json'
+        if-no-files-found: 'error'
+        retention-days: 1
+    - name: Output Result
+      id: output-result
+      if: always()
+      env:
+        SIGN_STEP_OUTCOME: ${{ steps.sign.outcome }}
+      run: |
+        signedfiles="false"
+        if [ "${SIGN_STEP_OUTCOME}" == "success" ]; then
+          signedfiles="true"
+        fi
+        echo "signedfiles=${signedfiles}"
+        echo "signedfiles=${signedfiles}" >> "${GITHUB_OUTPUT}"
+
+  upload-release-assets:
+    # Attaches the signed APKs and the version file to the draft release. Never unsigned APKs: they can't be installed.
+    name: 'Upload Release Assets'
+    permissions:
+      contents: write # Needed to upload to releases
+    runs-on: ubuntu-latest
+    if: success() && (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Draft Tag Release') && (github.repository == 'Warzone2100/warzone2100')
+    needs: [android-package, sign-android]
+    env:
+      WZ_GITHUB_REF: ${{ needs.android-package.outputs.WZ_GITHUB_REF }}
+      WZ_SIGNED_FILES: ${{ needs.sign-android.outputs.signedfiles }}
+    steps:
+      - name: Check for Signed APKs
+        run: |
+          if [ "${WZ_SIGNED_FILES}" != "true" ]; then
+            echo "::warning ::No signed APKs (is the sign_android environment set up?): nothing to upload"
+          fi
+      - name: Download Signed APKs
+        if: success() && env.WZ_SIGNED_FILES == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: 'warzone2100_android_*_signed'
+          path: ./upload-assets
+          merge-multiple: true
+      - name: Download Version File
+        if: success() && env.WZ_SIGNED_FILES == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: warzone2100_android_version
+          path: ./upload-assets
+      - name: Upload Release Assets
+        if: success() && env.WZ_SIGNED_FILES == 'true'
+        working-directory: '${{ github.workspace }}/upload-assets/'
+        run: |
+          ls -l
+          expected="warzone2100_android_universal.apk warzone2100_android_arm64-v8a.apk warzone2100_android_x86_64.apk warzone2100_android_version.json"
+          for file in ${expected}; do
+            if [ ! -f "${file}" ]; then
+              echo "::error ::Missing ${file}"
+              exit 1
+            fi
+          done
+          SOURCE_TAG="${WZ_GITHUB_REF#refs/tags/}"
+          for file in ${expected}; do
+            echo "Uploading: ${file}"
+            gh release upload "${SOURCE_TAG}" "${file}"
+          done
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+  emulator-smoke-test:
+    name: 'Emulator Smoke Test (x86_64)'
+    needs: android-package
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # (an API level between the minimum and the target, with Google's APIs, as on most phones)
+      WZ_EMULATOR_IMAGE: 'system-images;android-34;google_apis;x86_64'
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+        path: 'src'
+        persist-credentials: false
+    - name: Configure Repo Checkout
+      working-directory: '${{ github.workspace }}/src'
+      env:
+        WORKFLOW_RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        WORKFLOW_RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      run: |
+        . .ci/githubactions/checkout_config.sh
+    - name: Generate Settings
+      working-directory: '${{ github.workspace }}/src'
+      env:
+        WZ_PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        . .ci/githubactions/android_settings.sh
+    - uses: actions/setup-java@v5
+      with:
+        distribution: 'temurin'
+        java-version: '21'
+    - name: Enable KVM
+      run: |
+        # (GitHub's Linux runners have KVM, for the emulator: let the runner's user open it)
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+    - name: Install the Emulator
+      run: |
+        SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+        yes | "${SDKMANAGER}" --licenses > /dev/null || true
+        "${SDKMANAGER}" --install emulator platform-tools "${WZ_EMULATOR_IMAGE}" "build-tools;${WZ_ANDROID_BUILD_TOOLS}" > /dev/null
+        # By default, the runner's avdmanager creates the AVD where the emulator doesn't look.
+        # (avdmanager ignores ANDROID_AVD_HOME unless the folder exists)
+        export ANDROID_AVD_HOME="${RUNNER_TEMP}/avd"
+        mkdir -p "${ANDROID_AVD_HOME}"
+        echo "ANDROID_AVD_HOME=${ANDROID_AVD_HOME}" >> "${GITHUB_ENV}"
+        echo no | "${ANDROID_HOME}/cmdline-tools/latest/bin/avdmanager" create avd -n wz -k "${WZ_EMULATOR_IMAGE}" -d pixel_6
+    - name: Download Unsigned APKs
+      uses: actions/download-artifact@v8
+      with:
+        name: warzone2100_android_unsigned
+        path: '${{ github.workspace }}/apks'
+    - name: Sign the x86_64 APK with a Throwaway Key
+      run: |
+        # (an unsigned APK can't be installed, and this key exists only in this job)
+        keytool -genkeypair -keystore "${RUNNER_TEMP}/throwaway.p12" -storetype PKCS12 -storepass throwaway \
+          -alias throwaway -keyalg EC -groupname secp256r1 -validity 2 -dname "CN=Emulator smoke test" > /dev/null
+        "${ANDROID_HOME}/build-tools/${WZ_ANDROID_BUILD_TOOLS}/apksigner" sign --ks "${RUNNER_TEMP}/throwaway.p12" \
+          --ks-pass pass:throwaway --out "${RUNNER_TEMP}/warzone2100.apk" "${GITHUB_WORKSPACE}/apks/warzone2100_android_x86_64.apk"
+    - name: Boot the Emulator
+      run: |
+        ADB="${ANDROID_HOME}/platform-tools/adb"
+        EMULATOR_LOG="${GITHUB_WORKSPACE}/device-checks/emulator.log"
+        mkdir -p "$(dirname "${EMULATOR_LOG}")"
+        # (no window, sound or snapshots, and SwiftShader draws, as the runner has no GPU)
+        nohup "${ANDROID_HOME}/emulator/emulator" -avd wz -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+          -gpu swiftshader_indirect -memory 4096 -cores 4 > "${EMULATOR_LOG}" 2>&1 &
+        EMULATOR_PID=$!
+        booted() {
+          [ "$(timeout 10 "${ADB}" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]
+        }
+        for _ in $(seq 1 120); do
+          # (stop waiting if the emulator quit)
+          if booted || ! kill -0 "${EMULATOR_PID}" 2>/dev/null; then
+            break
+          fi
+          sleep 5
+        done
+        if ! booted; then
+          echo "::error ::The emulator didn't finish booting"
+          tail -n 50 "${EMULATOR_LOG}"
+          exit 1
+        fi
+        "${ADB}" shell input keyevent KEYCODE_WAKEUP
+        "${ADB}" shell wm dismiss-keyguard || true
+        "${ADB}" install "${RUNNER_TEMP}/warzone2100.apk"
+    - name: Smoke Test
+      working-directory: '${{ github.workspace }}/src'
+      run: |
+        export PATH="${ANDROID_HOME}/platform-tools:${PATH}"
+        platforms/android/tools/device_checks.sh -o "${GITHUB_WORKSPACE}/device-checks" smoke
+    - name: 'Upload Artifact - (Smoke Test Results)'
+      uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: warzone2100_android_emulator_smoke_test
+        path: |
+          ${{ github.workspace }}/device-checks
+        if-no-files-found: 'ignore'
