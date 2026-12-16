@@ -34,6 +34,7 @@ import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.View;
 import android.window.OnBackInvokedCallback;
@@ -301,5 +302,23 @@ public class WarzoneActivity extends SDLActivity {
 	 */
 	public int imeInsetBottom() {
 		return WZ2100Surface.imeInsetBottom;
+	}
+
+	/**
+	 * A light vibration for a touch gesture in the game, as the system's touch feedback setting allows: 0 a
+	 * long-press, 1 the start of a drag (a selection box, or laying out a line). Called from the native side
+	 * (wzAndroidHapticFeedback), on the game's thread.
+	 */
+	public void hapticFeedback(final int kind) {
+		runOnUiThread(() -> {
+			int constant = HapticFeedbackConstants.LONG_PRESS;
+			if (kind == 1) {
+				constant = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ? HapticFeedbackConstants.GESTURE_START
+						: HapticFeedbackConstants.CONTEXT_CLICK;
+			}
+			if (mSurface != null) {
+				mSurface.performHapticFeedback(constant);
+			}
+		});
 	}
 }

@@ -32,6 +32,9 @@
 #include "lib/framework/frame.h"
 #include "lib/framework/input.h"
 #include "lib/framework/touch_input.h"
+#if defined(__ANDROID__)
+#include "lib/framework/wzandroid.h"
+#endif
 #include "lib/gamelib/gtime.h"
 #include "../ai.h"
 #include "../cameratrace.h"
@@ -677,6 +680,12 @@ void touchProcessWorldBindings()
 					if (mode->drag(gesture))
 					{
 						dragOwner = mode;
+#if defined(__ANDROID__)
+						if (gesture.mode == TouchDragMode::Box)
+						{
+							wzAndroidHapticFeedback(WzAndroidHaptic::DragStart);
+						}
+#endif
 						break;
 					}
 				}
@@ -692,6 +701,9 @@ void touchProcessWorldBindings()
 				else
 				{
 					boxing = true;
+#if defined(__ANDROID__)
+					wzAndroidHapticFeedback(WzAndroidHaptic::DragStart);
+#endif
 					boxTo(gesture);
 				}
 				break;
@@ -730,6 +742,9 @@ void touchProcessWorldBindings()
 				}
 				break;
 			case TouchGestureKind::LongPress:
+#if defined(__ANDROID__)
+				wzAndroidHapticFeedback(WzAndroidHaptic::LongPress);
+#endif
 				runLongPress(gesture);
 				break;
 			case TouchGestureKind::LongPressEnd:

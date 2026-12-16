@@ -166,6 +166,15 @@ void wzAndroidSetBackGestureExcluded(bool excluded);
 // (WarzoneActivity.setBackLeavesApp)
 void wzAndroidSetBackLeavesApp(bool leaves);
 
+// A light vibration for a touch gesture, as the system's touch feedback setting allows
+// (WarzoneActivity.hapticFeedback)
+enum class WzAndroidHaptic
+{
+	LongPress,
+	DragStart, ///< a finger that rested, then moved: a drag that isn't a pan (ex. a selection box, laying out a wall)
+};
+void wzAndroidHapticFeedback(WzAndroidHaptic kind);
+
 // The on-screen keyboard's height in pixels (WarzoneActivity.imeInsetBottom): 0 while hidden,
 // -1 if Android can't tell (Android 10)
 int wzAndroidImeInsetBottom();

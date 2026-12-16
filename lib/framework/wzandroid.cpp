@@ -748,6 +748,18 @@ void wzAndroidSetBackGestureExcluded(bool excluded)
 	});
 }
 
+void wzAndroidHapticFeedback(WzAndroidHaptic kind)
+{
+	withActivity<bool>(false, [kind](JNIEnv *env, jobject activity, jclass cls) -> bool {
+		jmethodID method = env->GetMethodID(cls, "hapticFeedback", "(I)V");
+		if (method != nullptr && !env->ExceptionCheck())
+		{
+			env->CallVoidMethod(activity, method, static_cast<jint>((kind == WzAndroidHaptic::DragStart) ? 1 : 0));
+		}
+		return true;
+	});
+}
+
 void wzAndroidSetBackLeavesApp(bool leaves)
 {
 	withActivity<bool>(false, [leaves](JNIEnv *env, jobject activity, jclass cls) -> bool {
