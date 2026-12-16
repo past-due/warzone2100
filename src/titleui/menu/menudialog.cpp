@@ -29,12 +29,51 @@
 #include "menulayout.h"
 
 #include "lib/framework/input.h"
+#include "lib/ivis_opengl/pieblitfunc.h"
 #include "lib/widget/form.h"
 
 #include <algorithm>
+#include <cmath>
+#include <vector>
 
 namespace
 {
+
+/// A dialog's link: small, underlined text in the labels' color (so it doesn't read as a third button)
+class MenuDialogLink : public MenuControl
+{
+public:
+	explicit MenuDialogLink(const WzString &text)
+	{
+		label.setText(text);
+	}
+
+	int32_t idealWidth() override
+	{
+		return label.naturalWidth(currentMenuSkin()) + 2 * padX();
+	}
+
+	void display(int xOffset, int yOffset) override
+	{
+		MenuSkin &skin = currentMenuSkin();
+		const WzRect rect(xOffset + x(), yOffset + y(), width(), height());
+		const MenuState state = menuState();
+		const PIELIGHT colour = (state.hover || state.pressed || state.focused) ? skin.colors().text2 : skin.colors().label;
+		const WzRect textRect(rect.x() + padX(), rect.y(), std::max(0, rect.width() - 2 * padX()), rect.height());
+		label.drawLeft(skin, textRect, colour);
+		// The underline, a little under the text's ink (centered in the rectangle)
+		const int textH = label.lineSize(skin);
+		const int underlineY = rect.y() + rect.height() / 2 + textH * 2 / 5;
+		const int textW = std::min(label.naturalWidth(skin), textRect.width());
+		pie_BoxFill(textRect.x(), underlineY, textRect.x() + textW, underlineY + 1, colour);
+		drawFocus(rect);
+	}
+
+private:
+	int padX() const { return std::max(2, currentMenuSkin().metrics().buttonPadX / 3); }
+
+	MenuText label{MenuFont::Small};
+};
 
 class MenuDialogPanel : public WIDGET
 {
@@ -47,12 +86,29 @@ public:
 	void finish(bool confirmed);
 
 private:
+	// The header's geometry, and the note's (in the panel)
+	struct Geometry
+	{
+		WzRect iconTile;
+		WzRect titleRect;
+		WzRect subtitleRect;
+		WzRect noteBox;		///< a callout's box
+		WzRect noteIcon;
+	};
+
 	MenuText title{MenuFont::Title};
+	MenuText subtitle{MenuFont::Small};
+	nonstd::optional<MenuIcon> icon;
+	MenuConfirmDialog::NoteStyle noteStyle = MenuConfirmDialog::NoteStyle::Footnote;
+	Geometry geometry;
 	std::shared_ptr<MenuParagraph> message;
+	std::shared_ptr<MenuParagraph> note;
 	std::shared_ptr<MenuButton> confirm;
 	std::shared_ptr<MenuButton> cancel;
+	std::shared_ptr<MenuDialogLink> link;
 	std::function<void ()> onConfirm;
 	std::function<void ()> onCancel;
+	std::function<void ()> onLink;
 	std::weak_ptr<W_SCREEN> screen;
 	uint32_t skinGeneration = UINT32_MAX;
 	bool done = false;
@@ -64,9 +120,22 @@ void MenuDialogPanel::initialize(const MenuConfirmDialog &spec, const std::weak_
 	onConfirm = spec.onConfirm;
 	onCancel = spec.onCancel;
 	title.setText(spec.title);
-	message = MenuParagraph::make(spec.message, MenuFont::Body, true);
-	attach(message);
-	confirm = MenuButton::make(spec.confirmLabel.isEmpty() ? WzString(_("OK")) : spec.confirmLabel, spec.destructive ? MenuButtonKind::Danger : MenuButtonKind::Primary);
+	subtitle.setText(spec.subtitle);
+	icon = spec.icon;
+	if (!spec.message.isEmpty())
+	{
+		message = MenuParagraph::make(spec.message, MenuFont::Body, true);
+		attach(message);
+	}
+	if (!spec.note.isEmpty())
+	{
+		noteStyle = spec.noteStyle;
+		const bool callout = noteStyle == MenuConfirmDialog::NoteStyle::Callout;
+		note = MenuParagraph::make(spec.note, callout ? MenuFont::Body : MenuFont::Small, true);
+		attach(note);
+	}
+	const MenuButtonKind confirmKind = spec.neutral ? MenuButtonKind::Secondary : spec.destructive ? MenuButtonKind::Danger : MenuButtonKind::Primary;
+	confirm = MenuButton::make(spec.confirmLabel.isEmpty() ? WzString(_("OK")) : spec.confirmLabel, confirmKind);
 	cancel = MenuButton::make(spec.cancelLabel.isEmpty() ? WzString(_("Cancel")) : spec.cancelLabel, MenuButtonKind::Secondary);
 	std::weak_ptr<MenuDialogPanel> weakSelf = std::static_pointer_cast<MenuDialogPanel>(shared_from_this());
 	confirm->setOnClick([weakSelf](MenuControl &) {
@@ -83,8 +152,23 @@ void MenuDialogPanel::initialize(const MenuConfirmDialog &spec, const std::weak_
 	});
 	attach(cancel);
 	attach(confirm);
-	// (a destructive confirmation starts on Cancel)
-	(spec.destructive ? cancel : confirm)->setFocused(true);
+	if (!spec.linkLabel.isEmpty() && spec.onLink)
+	{
+		onLink = spec.onLink;
+		link = std::make_shared<MenuDialogLink>(spec.linkLabel);
+		link->setOnClick([weakSelf](MenuControl &) {
+			if (auto self = weakSelf.lock())
+			{
+				self->onLink();
+			}
+		});
+		attach(link);
+	}
+	// (a destructive or neutral confirmation starts on Cancel)
+	if (!spec.focusNothing)
+	{
+		(spec.destructive || spec.neutral ? cancel : confirm)->setFocused(true);
+	}
 	layOut();
 }
 
@@ -111,22 +195,81 @@ void MenuDialogPanel::layOut()
 	MenuSkin &skin = currentMenuSkin();
 	const MenuMetrics &m = skin.metrics();
 	const MenuLayout &layout = MenuLayout::current();
-	const int maxW = layout.area().width();
-	const int w = std::min(maxW, static_cast<int>(420 * m.scale) + (skin.size() == MenuSize::Compact ? 80 : 0));
-	const int innerW = w - 2 * m.panelPadX;
-	message->setGeometry(m.panelPadX, 0, innerW, 10);
-	const int titleH = iV_GetTextLineSize(skin.font(MenuFont::Title));
-	const int messageH = message->idealHeight();
+	const auto px = [&m](float value) { return static_cast<int>(std::lround(value * m.scale)); };
+	const bool compact = skin.size() == MenuSize::Compact;
+	const int w = std::min(layout.area().width(), px(420) + (compact ? 118 : 40));
+	const int padX = m.panelPadX + px(12);
+	const int padTop = m.panelPadTop + px(12);
+	const int padBottom = m.panelPadBottom + px(12);
+	const int innerW = w - 2 * padX;
 	const int buttonH = m.buttonHeight;
-	const int h = std::min(layout.area().height(), m.panelPadTop + titleH + m.headerGap / 2 + messageH + m.barGap + m.gap + buttonH + m.panelPadBottom);
+
+	// The header: the title, or an icon tile beside the title and the subtitle
+	const int titleH = iV_GetTextLineSize(skin.font(MenuFont::Title));
+	const int subtitleH = subtitle.empty() ? 0 : iV_GetTextLineSize(skin.font(MenuFont::Small));
+	const int subtitleGap = subtitle.empty() ? 0 : px(3);
+	const int textH = titleH + subtitleGap + subtitleH;
+	const int tile = icon.has_value() ? px(54) : 0;
+	const int headerH = std::max(tile, textH);
+	const int textX = padX + (icon.has_value() ? tile + px(16) : 0);
+	const int textY = padTop + (headerH - textH) / 2;
+	geometry = Geometry();
+	if (icon.has_value())
+	{
+		geometry.iconTile = WzRect(padX, padTop + (headerH - tile) / 2, tile, tile);
+	}
+	geometry.titleRect = WzRect(textX, textY, w - padX - textX, titleH);
+	geometry.subtitleRect = WzRect(textX, textY + titleH + subtitleGap, w - padX - textX, subtitleH);
+	int y = padTop + headerH + (icon.has_value() ? px(19) : px(16));
+
+	if (message)
+	{
+		message->setGeometry(padX, y, innerW, 10);
+		const int messageH = message->idealHeight();
+		message->setGeometry(padX, y, innerW, messageH);
+		y += messageH + px(13);
+	}
+	if (note)
+	{
+		const bool callout = noteStyle == MenuConfirmDialog::NoteStyle::Callout;
+		// (a footnote in the labels' color, so it reads as an aside)
+		note->setColour(callout ? nonstd::optional<PIELIGHT>() : nonstd::optional<PIELIGHT>(skin.colors().label));
+		const int iconSide = callout ? px(22) : px(19);
+		const int boxPadX = callout ? px(17) : 0;
+		const int boxPadY = callout ? px(14) : 0;
+		const int iconGap = callout ? px(13) : px(10);
+		const int noteX = padX + boxPadX + iconSide + iconGap;
+		const int noteW = std::max(0, w - padX - boxPadX - noteX);
+		note->setGeometry(noteX, y + boxPadY, noteW, 10);
+		const int noteH = note->idealHeight();
+		note->setGeometry(noteX, y + boxPadY, noteW, noteH);
+		const int firstLine = iV_GetTextLineSize(skin.font(callout ? MenuFont::Body : MenuFont::Small));
+		geometry.noteIcon = WzRect(padX + boxPadX, y + boxPadY + (firstLine - iconSide) / 2, iconSide, iconSide);
+		if (callout)
+		{
+			geometry.noteBox = WzRect(padX, y, innerW, noteH + 2 * boxPadY);
+		}
+		y += noteH + 2 * boxPadY + px(13);
+	}
+	// (the last gap is replaced by the one above the buttons)
+	if (message || note)
+	{
+		y -= px(13);
+	}
+	y += px(32);
+
+	const int h = std::min(layout.area().height(), y + buttonH + padBottom);
 	setGeometry(layout.dialogX(w), layout.dialogY(h), w, h);
-	message->setGeometry(m.panelPadX, m.panelPadTop + titleH + m.headerGap / 2, innerW, std::max(0, h - m.panelPadTop - titleH - m.headerGap / 2 - buttonH - m.barGap - m.panelPadBottom));
-	int x = w - m.panelPadX;
+	int x = w - padX;
 	for (auto &button : {confirm, cancel})
 	{
-		const int bw = std::min(std::max(button->idealWidth(), static_cast<int>(96 * m.scale)), innerW / 2 - m.gap);
-		button->setGeometry(x - bw, h - m.panelPadBottom - buttonH, bw, buttonH);
+		const int bw = std::min(std::max(button->idealWidth(), px(96)), innerW / 2 - m.gap);
+		button->setGeometry(x - bw, h - padBottom - buttonH, bw, buttonH);
 		x -= bw + m.gap;
+	}
+	if (link)
+	{
+		link->setGeometry(padX, h - padBottom - buttonH, std::max(0, std::min(link->idealWidth(), x - padX)), buttonH);
 	}
 	skinGeneration = skin.generation();
 }
@@ -144,24 +287,71 @@ void MenuDialogPanel::run(W_CONTEXT *)
 	if (keyPressed(KEY_RETURN) || keyPressed(KEY_KPENTER) || keyPressed(KEY_SPACE))
 	{
 		inputLoseFocus();
-		finish(!cancel->isFocused());
+		if (link && link->isFocused())
+		{
+			onLink();
+		}
+		else if (confirm->isFocused() || cancel->isFocused())
+		{
+			finish(confirm->isFocused());
+		}
 	}
 	else if (keyPressed(KEY_LEFTARROW) || keyPressed(KEY_RIGHTARROW) || keyPressed(KEY_TAB))
 	{
-		const bool toCancel = !cancel->isFocused();
-		cancel->setFocused(toCancel);
-		confirm->setFocused(!toCancel);
+		// (in the order they're shown: the link, Cancel, Confirm)
+		std::vector<std::shared_ptr<MenuControl>> order;
+		if (link)
+		{
+			order.push_back(link);
+		}
+		order.push_back(cancel);
+		order.push_back(confirm);
+		nonstd::optional<size_t> focused;
+		for (size_t i = 0; i < order.size(); ++i)
+		{
+			if (order[i]->isFocused())
+			{
+				focused = i;
+			}
+		}
+		// (with nothing focused yet, the first press goes to Cancel)
+		const size_t cancelIndex = link ? 1 : 0;
+		const size_t next = !focused.has_value() ? cancelIndex
+			: (keyPressed(KEY_LEFTARROW)) ? (focused.value() + order.size() - 1) % order.size() : (focused.value() + 1) % order.size();
+		for (size_t i = 0; i < order.size(); ++i)
+		{
+			order[i]->setFocused(i == next);
+		}
 	}
 }
 
 void MenuDialogPanel::display(int xOffset, int yOffset)
 {
 	MenuSkin &skin = currentMenuSkin();
-	const MenuMetrics &m = skin.metrics();
 	const WzRect rect(xOffset + x(), yOffset + y(), width(), height());
 	skin.drawDialogFrame(rect, MenuShapeKind::Card);
-	const int titleH = iV_GetTextLineSize(skin.font(MenuFont::Title));
-	title.drawLeft(skin, WzRect(rect.x() + m.panelPadX, rect.y() + m.panelPadTop, rect.width() - 2 * m.panelPadX, titleH), skin.colors().text);
+	const auto at = [&rect](const WzRect &r) { return WzRect(rect.x() + r.x(), rect.y() + r.y(), r.width(), r.height()); };
+	if (icon.has_value())
+	{
+		const WzRect tile = at(geometry.iconTile);
+		skin.drawCard(tile, skin.colors().lit, skin.colors().litBorder);
+		const int side = tile.width() * 18 / 34;
+		skin.drawIcon(icon.value(), WzRect(tile.x() + (tile.width() - side) / 2, tile.y() + (tile.height() - side) / 2, side, side), skin.colors().accent);
+	}
+	title.drawLeft(skin, at(geometry.titleRect), skin.colors().text);
+	if (!subtitle.empty())
+	{
+		subtitle.drawLeft(skin, at(geometry.subtitleRect), skin.colors().text2);
+	}
+	if (note)
+	{
+		const bool callout = noteStyle == MenuConfirmDialog::NoteStyle::Callout;
+		if (callout)
+		{
+			skin.drawCard(at(geometry.noteBox), skin.colors().well, skin.colors().divider);
+		}
+		skin.drawIcon(MenuIcon::Info, at(geometry.noteIcon), callout ? skin.colors().accent : skin.colors().label);
+	}
 }
 
 }

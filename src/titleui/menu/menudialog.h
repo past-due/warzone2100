@@ -30,7 +30,7 @@
 
 /**
  * The menus' dialogs: a confirmation (a title, a message and two buttons) over a scrim, in the skin's dialog frame.
- * Esc or Cancel cancels, Enter confirms, Left and Right (or Tab) move between the buttons.
+ * Esc or Cancel cancels, Enter confirms, Left and Right (or Tab) move between the buttons (and the link, if any).
  */
 
 #include "menuwidgets.h"
@@ -43,6 +43,26 @@ struct MenuConfirmDialog
 	WzString cancelLabel;
 	/// The confirm button as a Danger button (deleting, quitting)
 	bool destructive = false;
+	/// Both buttons alike, starting on Cancel: a choice the dialog mustn't steer
+	bool neutral = false;
+	/// Nothing has the focus at first (ex. a consent question): Enter does nothing until a button has it, and the first
+	/// arrow or Tab puts it on Cancel
+	bool focusNothing = false;
+	/// An icon in a tile beside the title, and a second line under the title (ex. a version)
+	nonstd::optional<MenuIcon> icon;
+	WzString subtitle;
+	/// A note after the message (or in its place): a small line, or a box, with an info icon
+	enum class NoteStyle
+	{
+		Footnote,
+		Callout,
+	};
+	WzString note;
+	NoteStyle noteStyle = NoteStyle::Footnote;
+	/// An optional link left of the buttons (ex. "Privacy policy"), quieter than the buttons: runs onLink, and the
+	/// dialog stays open
+	WzString linkLabel;
+	std::function<void ()> onLink;
 	std::function<void ()> onConfirm;
 	std::function<void ()> onCancel;
 };
