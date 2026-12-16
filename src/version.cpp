@@ -328,8 +328,71 @@ const char *version_getFormattedVersionString(bool translated /* = true */)
 	// "Version: <version name/number>, <working copy state>,
 	// Built: <BUILD DATE><BUILD TYPE>"
 	snprintf(versionString, MAX_STR_LENGTH, (translated) ? _("Version: %s,%s Built: %s%s") : "Version: %s,%s Built: %s%s", version_getVersionString(), wc_state, getCompileDate(), build_type);
+	if (version_isModifiedVersion())
+	{
+		// (where the version shows: the startup banner, --version, About)
+		sstrcat(versionString, " - ");
+		sstrcat(versionString, version_getModifiedVersionNotice(translated));
+	}
 
 	return versionString;
+}
+
+// The official repository, as a normalized Git origin (lowercase, host/path)
+static const char *OFFICIAL_ORIGIN = "github.com/warzone2100/warzone2100";
+
+// A Git origin as VCS_ORIGIN has it (ex. "github.com/Owner/repo" or "github.com:Owner/repo"), as host/path in
+// lowercase, without a port
+static std::string normalizedOrigin(const std::string& origin)
+{
+	std::string result;
+	for (char c : origin)
+	{
+		result += static_cast<char>((c >= 'A' && c <= 'Z') ? c - 'A' + 'a' : c);
+	}
+	const size_t separator = result.find_first_of(":/");
+	if (separator != std::string::npos && result[separator] == ':')
+	{
+		size_t pathStart = separator + 1;
+		const size_t slash = result.find('/', pathStart);
+		if (slash != std::string::npos && slash > pathStart && result.find_first_not_of("0123456789", pathStart) == slash)
+		{
+			pathStart = slash + 1; // (a port)
+		}
+		result = result.substr(0, separator) + "/" + result.substr(pathStart);
+	}
+	while (!result.empty() && result.back() == '/')
+	{
+		result.pop_back();
+	}
+	return result;
+}
+
+// Whether a normalized origin is another repository at a real host (ex. "gitlab.com/owner/warzone2100"), not a local
+// path (ex. a local clone, or a builder's own mirror) or a host without a domain (ex. an SSH alias)
+static bool isOtherHostedRepository(const std::string& origin)
+{
+	const size_t hostEnd = origin.find('/');
+	if (hostEnd == std::string::npos || hostEnd == 0 || hostEnd + 1 == origin.size())
+	{
+		return false;
+	}
+	return origin.substr(0, hostEnd).find('.') != std::string::npos && origin != OFFICIAL_ORIGIN;
+}
+
+bool version_isModifiedVersion()
+{
+	// A fork's source, as its Git origin shows. (Not counted, as they can't tell: uncommitted changes, an origin that
+	// isn't another hosted repository, and the origin of a repository that only encloses the source, ex. a packaging
+	// repository with a release archive unpacked in it.)
+	static const bool modified = !(VCS_FROM_ENCLOSING_REPO) && isOtherHostedRepository(normalizedOrigin(VCS_ORIGIN));
+	return modified;
+}
+
+const char *version_getModifiedVersionNotice(bool translated /* = true */)
+{
+	// TRANSLATORS: Shown on the main menu (and with the version) by a build that is a modified version of the game
+	return (translated) ? _("Based on Warzone 2100 - unofficial modified version") : "Based on Warzone 2100 - unofficial modified version";
 }
 
 // Returns a user-agent string, following typical formats & best-practices for HTTP(S) requests

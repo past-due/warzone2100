@@ -916,6 +916,33 @@ private:
 	MenuText text{MenuFont::Small};
 };
 
+/// Above the copyright line, in a build that is an unofficial modified version: the notice that the additional terms
+/// (COPYING.SECTION7 clause 2(b)(ii)) ask for on the main menu
+class MainMenuModifiedNotice : public WIDGET
+{
+public:
+	MainMenuModifiedNotice()
+	{
+		text.setText(WzString::fromUtf8(version_getModifiedVersionNotice()));
+	}
+	int32_t idealWidth() override
+	{
+		return text.naturalWidth(currentMenuSkin());
+	}
+	int32_t idealHeight() override
+	{
+		return text.lineSize(currentMenuSkin());
+	}
+	void display(int xOffset, int yOffset) override
+	{
+		MenuSkin &skin = currentMenuSkin();
+		text.drawCentered(skin, WzRect(xOffset + x(), yOffset + y(), width(), height()), skin.colors().gold);
+	}
+
+private:
+	MenuText text{MenuFont::Small};
+};
+
 /// The width the main menu's column needs for its parts, as last laid out, and the size it was measured at
 struct ColumnNeed
 {
@@ -1000,6 +1027,7 @@ private:
 	std::vector<std::shared_ptr<MainMenuLink>> links;
 	std::shared_ptr<MainMenuInfoCard> info;
 	std::shared_ptr<MainMenuLegalLine> legal;
+	std::shared_ptr<MainMenuModifiedNotice> modifiedNotice;
 
 	/// The parts the highlight moves through, in order (the arrow keys go down this list)
 	std::vector<MainMenuNav *> navs;
@@ -1250,6 +1278,11 @@ void MainMenuForm::build()
 		});
 	});
 	attach(legal);
+	if (version_isModifiedVersion())
+	{
+		modifiedNotice = std::make_shared<MainMenuModifiedNotice>();
+		attach(modifiedNotice);
+	}
 
 	// The highlight stays where it was only while the keys or a gamepad own it
 	int restored = -1;
@@ -1455,6 +1488,13 @@ void MainMenuForm::layOut()
 			lx = panel.right() + (safe.right() - panel.right() - lw) / 2;
 		}
 		legal->setGeometry(std::max(panel.right() + 4, lx), safe.bottom() - mm.legalBottom - lh, std::min(lw, std::max(0, safe.right() - panel.right() - 8)), lh);
+		// The modified version's notice: above it, centered on the same space
+		if (modifiedNotice)
+		{
+			const int left = (lx < panel.right() + mm.margin) ? panel.right() + 4 : safe.left();
+			const int nh = modifiedNotice->idealHeight();
+			modifiedNotice->setGeometry(left, legal->y() - nh - 2, std::max(0, safe.right() - 4 - left), nh);
+		}
 	}
 	updateDividers();
 }
@@ -1685,6 +1725,10 @@ void MainMenuForm::publishHints()
 	{
 		hints.occluders.push_back(info->screenGeometry());
 	}
+	if (modifiedNotice)
+	{
+		hints.occluders.push_back(modifiedNotice->screenGeometry());
+	}
 	menuScene_SetLayoutHints(hints);
 }
 
@@ -1803,6 +1847,10 @@ std::vector<MainMenuPart> MainMenuForm::describe() const
 	}
 	add("info", info->screenGeometry(), info->visible(), false, 0, std::string());
 	add("legal", legal->screenGeometry(), legal->visible(), false, 0, std::string());
+	if (modifiedNotice)
+	{
+		add("modifiedNotice", modifiedNotice->screenGeometry(), modifiedNotice->visible(), false, 0, std::string());
+	}
 	return parts;
 }
 

@@ -35,6 +35,12 @@ const char *version_getBuildIdentifier();
 // The abbreviated commit hash (may be empty, ex. non-VCS source builds)
 const char *version_getShortCommitHash();
 const char *version_getFormattedVersionString(bool translated = true); // not thread-safe
+/// Whether this build is an unofficial modified version of Warzone 2100 (COPYING.SECTION7 clause 2(b)), which shows a
+/// notice saying so: when its Git origin is another hosted repository (a fork). It aims for no false positives: no
+/// notice doesn't mean an unmodified version.
+bool version_isModifiedVersion();
+/// The notice for a modified version (clause 2(b)(ii))
+const char *version_getModifiedVersionNotice(bool translated = true);
 std::string version_getVersionedAppDirFolderName();
 std::string version_getVersionedModsFolderPath(std::string subFolders = "");
 const char* WZ_DECL_PURE version_getLatestTag();
