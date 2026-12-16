@@ -51,6 +51,9 @@
 #include "../loadsave.h"
 #include "../main.h"
 #include "../mobile_notices.h"
+#if defined(__ANDROID__)
+#include "../onlinefeatures.h"
+#endif
 #include "../modding.h"
 #include "../seqdisp.h"
 #include "../updatemanager.h"
@@ -1157,7 +1160,12 @@ void MainMenuForm::build()
 	addSection(WzString::fromUtf8(_("Play")).toUpper());
 	addRow("row:campaign", WzString::fromUtf8(_("Campaign")), MenuIcon::Campaign, WzString::fromUtf8(_("Alpha, Beta, Gamma and community campaigns")), []() { frontendOpenCampaign(); })->cue = MenuSceneCue::Campaign;
 	addRow("row:skirmish", WzString::fromUtf8(_("Skirmish")), MenuIcon::Skirmish, WzString::fromUtf8(_("You against AI on any map")), []() { profileRequireThen(frontendOpenSkirmish); })->cue = MenuSceneCue::Multiplayer;
-	addRow("row:multiplayer", WzString::fromUtf8(_("Multiplayer")), MenuIcon::Multiplayer, WzString::fromUtf8(_("Host, join or browse online games")), []() { profileRequireThen(frontendOpenMultiplayer); })->cue = MenuSceneCue::Multiplayer;
+#if defined(__ANDROID__)
+	const auto openMultiplayer = []() { profileRequireThen([]() { onlineFeaturesRequireThen(frontendOpenMultiplayer); }); };
+#else
+	const auto openMultiplayer = []() { profileRequireThen(frontendOpenMultiplayer); };
+#endif
+	addRow("row:multiplayer", WzString::fromUtf8(_("Multiplayer")), MenuIcon::Multiplayer, WzString::fromUtf8(_("Host, join or browse online games")), openMultiplayer)->cue = MenuSceneCue::Multiplayer;
 	const WzString challengesHint = data.challenges > 0
 		// TRANSLATORS: how many challenges the player has won, ex. "2 of 7 won"
 		? WzString::fromUtf8(astringf(_("%zu of %zu won"), data.challengesWon, data.challenges))
@@ -1907,6 +1915,7 @@ void WzMainMenuTitleUI::start()
 	showClosedInBackgroundNotice();
 #if defined(__ANDROID__)
 	debug(LOG_INFO, "At the main menu");
+	showOnlineFeaturesNotice();
 #endif
 	if (headlessGameMode())
 	{

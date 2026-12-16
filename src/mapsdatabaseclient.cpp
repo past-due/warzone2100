@@ -46,6 +46,9 @@
 #include "mapgencachedb.h"
 #include "urlrequest.h"
 #include "version.h"	// version_getOriginUserAgentString
+#if defined(__ANDROID__)
+#include "onlinefeatures.h"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -725,6 +728,12 @@ void WzMapsDatabase::setDisabled(const std::string& infoLinkURL)
 
 bool WzMapsDatabase::isDisabled()
 {
+#if defined(__ANDROID__)
+	if (!onlineFeaturesEnabled())
+	{
+		return true;
+	}
+#endif
 	std::lock_guard<std::mutex> lock(disabledMutex);
 	return mapDBDisabled;
 }

@@ -43,6 +43,7 @@
 #include "ingameop.h"
 #include "multiint.h"
 #include "profiles.h"
+#include "onlinefeatures.h"
 #include "multiplay.h"
 #include "multistat.h"
 #include "radar.h"
@@ -561,6 +562,16 @@ bool loadConfig()
 	sstrcpy(game.name, iniGetString("gameName", _("My Game")).value().c_str());
 	sstrcpy(sPlayer, iniGetString("playerName", _("Player")).value().c_str());
 	profilesSetConfiguredId(iniGetString("profile", "").value());
+#if defined(__ANDROID__)
+	{
+		OnlineFeaturesConfig onlineFeatures;
+		onlineFeatures.setting = iniGetString("onlineFeatures", "default").value();
+		onlineFeatures.defaultFor = iniGetString("onlineFeaturesDefaultFor", "").value();
+		onlineFeatures.defaultOn = iniGetBool("onlineFeaturesDefault", true).value();
+		onlineFeatures.noticeShown = iniGetBool("onlineFeaturesNoticeShown", false).value();
+		onlineFeaturesSetConfig(onlineFeatures);
+	}
+#endif
 
 	// Set a default map to prevent hosting games without a map.
 	sstrcpy(game.map, DEFAULTSKIRMISHMAP);
@@ -1311,6 +1322,15 @@ bool saveConfig()
 		iniSetFromCString("playerName", (char *)sPlayer, 128);		// player name
 	}
 	iniSetString("profile", profilesConfiguredId());
+#if defined(__ANDROID__)
+	{
+		const OnlineFeaturesConfig onlineFeatures = onlineFeaturesConfig();
+		iniSetString("onlineFeatures", onlineFeatures.setting);
+		iniSetString("onlineFeaturesDefaultFor", onlineFeatures.defaultFor);
+		iniSetBool("onlineFeaturesDefault", onlineFeatures.defaultOn);
+		iniSetBool("onlineFeaturesNoticeShown", onlineFeatures.noticeShown);
+	}
+#endif
 	iniSetInteger("colourMP", war_getMPcolour());
 	iniSetInteger("inactivityMinutesMP", war_getMPInactivityMinutes());
 	iniSetInteger("gameTimeLimitMinutesMP", war_getMPGameTimeLimitMinutes());

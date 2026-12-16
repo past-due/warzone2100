@@ -99,6 +99,8 @@ struct WzAndroidPackageInfo
 	std::string initiatingPackage;
 	std::string originatingPackage;
 	std::string updateOwnerPackage;				// API 34+
+	// When the installed APK was last installed or updated (PackageInfo.lastUpdateTime, ms since the epoch), or 0 if unknown
+	int64_t lastUpdateTime = 0;
 	// SHA-256 (lowercase hex) of the signing certificates, as PackageManager reports them
 	// (the current signers, or the newest in the lineage for a rotated key)
 	std::vector<std::string> signerCertSha256;

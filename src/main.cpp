@@ -130,6 +130,7 @@
 #include "keybind.h"
 #include "app_lifecycle.h"
 #include "deviceattestation.h"
+#include "onlinefeatures.h"
 #include "random.h"
 #include "gamestate_harness.h"
 #include "urlhelpers.h"
@@ -2368,6 +2369,9 @@ int realmain(int argc, char *argv[])
 	debug(LOG_MAIN, "initializing");
 
 	loadConfig();
+#if defined(__ANDROID__)
+	onlineFeaturesInitialize();
+#endif
 	loadFavoriteStructsFile(FavoriteStructuresPath);
 
 	// parse the command line
@@ -2621,7 +2625,12 @@ int realmain(int argc, char *argv[])
 	}
 
 	asyncGetCompatCheckResults(mainProcessCompatCheckResults);
+#if defined(__ANDROID__)
+	// The update and compatibility checks wait until online features are on
+	onlineFeaturesWhenEnabled([]() { WzInfoManager::initialize(); });
+#else
 	WzInfoManager::initialize();
+#endif
 	initAppLifecycleHandling();
 #if defined(ENABLE_DISCORD)
 	discordRPCInitialize();

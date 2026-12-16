@@ -1237,6 +1237,11 @@ WzAndroidPackageInfo queryPackageInfo()
 		if (packageInfo != nullptr)
 		{
 			jclass packageInfoClass = env->GetObjectClass(packageInfo);
+			jfieldID lastUpdateTimeField = env->GetFieldID(packageInfoClass, "lastUpdateTime", "J");
+			if (lastUpdateTimeField != nullptr && !checkAndClearException(env))
+			{
+				info.lastUpdateTime = static_cast<int64_t>(env->GetLongField(packageInfo, lastUpdateTimeField));
+			}
 			jfieldID signingInfoField = env->GetFieldID(packageInfoClass, "signingInfo", "Landroid/content/pm/SigningInfo;");
 			jobject signingInfo = (signingInfoField && !checkAndClearException(env)) ? env->GetObjectField(packageInfo, signingInfoField) : nullptr;
 			if (signingInfo != nullptr)

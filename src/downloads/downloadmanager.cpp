@@ -35,6 +35,9 @@
 #include "lib/framework/frame.h"
 #include "lib/framework/wzapp.h"
 #include "lib/framework/waitlog.h"
+#if defined(__ANDROID__)
+#include "../onlinefeatures.h"
+#endif
 
 #include <nlohmann/json.hpp>
 #include <sodium.h>
@@ -194,6 +197,16 @@ void WzDownloadManager::initialize(std::vector<std::unique_ptr<WzDownloadBackend
 			continue;
 		}
 		// The backend no longer has it: start it again, keeping the bytes already downloaded
+#if defined(__ANDROID__)
+		if (!onlineFeaturesEnabled())
+		{
+			debug(LOG_WZ, "Downloads: %s waits (online features are off)", id.c_str());
+			download.transferId.clear();
+			download.status.state = WzDownloadState::WaitingForNetwork;
+			download.status.heldOnMeteredNetwork = true;
+			continue;
+		}
+#endif
 		if (networkCost() == WzNetworkCost::Metered)
 		{
 			debug(LOG_WZ, "Downloads: %s waits (metered network)", id.c_str());
@@ -634,6 +647,12 @@ void WzDownloadManager::startHeldDownloads()
 	{
 		return;
 	}
+#if defined(__ANDROID__)
+	if (!onlineFeaturesEnabled())
+	{
+		return;
+	}
+#endif
 	for (const auto& id : held)
 	{
 		Download& download = downloads[id];

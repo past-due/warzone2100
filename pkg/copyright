@@ -805,6 +805,7 @@ Files: .ci/vcpkg/android-reproducible/reproducible.cmake
        src/networklink.*
        src/object_lists_types.h
        src/objectives.*
+       src/onlinefeatures.*
        src/ordersource.*
        src/pathbench.*
        src/perfcounters.*

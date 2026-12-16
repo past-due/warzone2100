@@ -41,6 +41,9 @@
 #include "hudoptions.h"
 #include "menuoptions.h"
 #include "../campaignvideosscreen.h"
+#if defined(__ANDROID__)
+#include "../../onlinefeatures.h"
+#endif
 
 // MARK: -
 
@@ -100,6 +103,28 @@ std::shared_ptr<OptionsForm> makeInterfaceOptionsForm(bool inGame, const std::fu
 	result->setRefreshOptionsOnScreenSizeChange(true);
 
 	result->addSection(OptionsSection(N_("General"), ""), true);
+#if defined(__ANDROID__)
+	{
+		auto optionInfo = OptionInfo("interface.onlinefeatures", N_("Online Features"), N_("Checking for game updates and compatibility notices when the game starts, online and local network play, and downloading videos and maps. They contact servers run by the Warzone 2100 Project, which can see your IP address."));
+		optionInfo.addAvailabilityCondition(IsNotMultiplayer);
+		auto valueChanger = OptionsDropdown<OnlineFeaturesSetting>::make(
+			[]() {
+				OptionChoices<OnlineFeaturesSetting> result;
+				// TRANSLATORS: The Online Features setting's Default: what it is now, and why when it's off
+				result.choices.push_back({ WzString::fromUtf8((onlineFeaturesDefaultOn()) ? _("Default (On)") : _("Default (Off: installed by F-Droid)")), "", OnlineFeaturesSetting::Default, false });
+				result.choices.push_back({ WzString::fromUtf8(_("On")), "", OnlineFeaturesSetting::On, false });
+				result.choices.push_back({ WzString::fromUtf8(_("Off")), "", OnlineFeaturesSetting::Off, false });
+				result.setCurrentIdxForValue(onlineFeaturesSetting());
+				return result;
+			},
+			[](const auto& newValue) -> bool {
+				setOnlineFeaturesSetting(newValue);
+				return true;
+			}, true
+		);
+		result->addOption(optionInfo, valueChanger, true);
+	}
+#endif
 	{
 		auto optionInfo = OptionInfo("interface.language", N_("Language"), "");
 		optionInfo.addAvailabilityCondition(IsNotInGame);

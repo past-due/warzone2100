@@ -42,6 +42,9 @@
 #include "../hud/hudwindow.h"
 #include "../main.h"
 #include "../screens/ingameopscreen.h"
+#if defined(__ANDROID__)
+#include "../onlinefeatures.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -1285,6 +1288,19 @@ void CampaignVideosForm::startDownload(CampaignVideoQuality quality)
 
 void CampaignVideosForm::primaryAction()
 {
+#if defined(__ANDROID__)
+	if (view != View::Installed && !onlineFeaturesEnabled())
+	{
+		std::weak_ptr<CampaignVideosForm> weakSelf = std::static_pointer_cast<CampaignVideosForm>(shared_from_this());
+		onlineFeaturesRequireThen([weakSelf]() {
+			if (auto self = weakSelf.lock())
+			{
+				self->primaryAction();
+			}
+		});
+		return;
+	}
+#endif
 	const WzDownloadStatus status = campaignVideosDownloadStatus();
 	switch (view)
 	{
@@ -1673,7 +1689,11 @@ std::shared_ptr<CampaignVideosOptionsCard> CampaignVideosOptionsCard::make()
 		}
 		if (strongCard->paused)
 		{
+#if defined(__ANDROID__)
+			onlineFeaturesRequireThen([]() { resumeCampaignVideosDownload(); });
+#else
 			resumeCampaignVideosDownload();
+#endif
 			return;
 		}
 		auto screen = strongCard->screenPointer.lock();

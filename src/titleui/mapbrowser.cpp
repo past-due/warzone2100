@@ -50,6 +50,9 @@
 #include "src/mapsdatabaseclient.h"
 #include "src/mapthumbnailworker.h"
 #include "src/urlhelpers.h"
+#if defined(__ANDROID__)
+#include "src/onlinefeatures.h"
+#endif
 
 #include <algorithm>
 #include <unordered_map>
@@ -898,6 +901,22 @@ void MapBrowserForm::updateEmptyState()
 	WzString buttonLabel;
 	emptyAction = nullptr;
 	std::weak_ptr<MapBrowserForm> weakSelf = std::static_pointer_cast<MapBrowserForm>(shared_from_this());
+#if defined(__ANDROID__)
+	if (tab == TAB_ONLINE && onlineState == OnlineState::Disabled && !onlineFeaturesEnabled())
+	{
+		message = text(_("Online maps need online features, which are off."));
+		buttonLabel = text(_("Turn on online features"));
+		emptyAction = [weakSelf]() {
+			onlineFeaturesRequireThen([weakSelf]() {
+				if (auto self = weakSelf.lock())
+				{
+					self->loadOnline(true);
+				}
+			});
+		};
+	}
+	else
+#endif
 	if (tab == TAB_ONLINE && onlineState == OnlineState::Disabled)
 	{
 		message = text(_("Online maps aren't available for this version of the game."));
