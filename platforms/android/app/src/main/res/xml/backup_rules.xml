@@ -16,5 +16,6 @@
 	<exclude domain="file" path="sequences.wz" />
 	<exclude domain="file" path="sequences.wz.new" />
 	<exclude domain="file" path="deviceattestation.json" />
+	<exclude domain="file" path="savedinbackground" />
 	<exclude domain="external" path="." />
 </full-backup-content>

@@ -28,6 +28,7 @@
 #include "mobile_notices.h"
 
 #include "lib/framework/frame.h"
+#include "lib/framework/wzapp.h"
 #if defined(__ANDROID__)
 #include "lib/framework/wzandroid.h"
 #endif
@@ -36,6 +37,9 @@
 #include "lib/netplay/netreplay.h"
 
 #include "app_lifecycle.h"
+#include "frontend.h"
+#include "loadsave.h"
+#include "main.h"
 #include "notifications.h"
 
 void showBackgroundingNetworkGameNotice()
@@ -74,5 +78,38 @@ void showLeftNetworkGameNotice()
 	notification.contentTitle = _("You left the game");
 	notification.contentText = _("You left the network game while Warzone 2100 was in the background, so the other players' games wouldn't wait for you.");
 	notification.tag = "leftNetworkGameInBackground";
+	addNotification(notification, WZ_Notification_Trigger::Immediate());
+}
+
+void showClosedInBackgroundNotice()
+{
+	if (!takeClosedInBackgroundAfterSave() || !findLastSave())
+	{
+		return;
+	}
+	WZ_Notification notification;
+	notification.duration = 0;
+	notification.contentTitle = _("Your game was saved");
+	switch (lastRunEnd())
+	{
+		case LastRunEnd::LowMemory:
+			notification.contentText = _("Android closed Warzone 2100 in the background to free up memory. Continue picks up where you left off.");
+			break;
+		case LastRunEnd::ByPlayer:
+			notification.contentText = _("Continue picks up where you left off.");
+			break;
+		case LastRunEnd::Unknown:
+			notification.contentText = _("Warzone 2100 closed while it was in the background. Continue picks up where you left off.");
+			break;
+	}
+	notification.action = WZ_Notification_Action(_("Continue"), [](const WZ_Notification &) {
+		wzAsyncExecOnMainThread([]() {
+			if (GetGameMode() == GS_TITLE_SCREEN && findLastSave())
+			{
+				frontendContinueLastSave();
+			}
+		});
+	});
+	notification.tag = "closedInBackground";
 	addNotification(notification, WZ_Notification_Trigger::Immediate());
 }

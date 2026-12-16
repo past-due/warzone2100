@@ -681,6 +681,7 @@ Files: .ci/vcpkg/android-reproducible/reproducible.cmake
        platforms/android/app/src/main/java/net/wz2100/warzone2100/WZ2100DeviceKey.java
        platforms/android/app/src/main/java/net/wz2100/warzone2100/WZ2100DocumentPaths.java
        platforms/android/app/src/main/java/net/wz2100/warzone2100/WZ2100DocumentsProvider.java
+       platforms/android/app/src/main/java/net/wz2100/warzone2100/WZ2100ExitInfo.java
        platforms/android/app/src/main/java/net/wz2100/warzone2100/WZ2100NetworkGameService.java
        platforms/android/app/src/main/java/net/wz2100/warzone2100/WZ2100Surface.java
        platforms/android/app/src/main/java/net/wz2100/warzone2100/WarzoneActivity.java

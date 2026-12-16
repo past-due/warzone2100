@@ -35,3 +35,7 @@ void showBackgroundingNetworkGameNotice();
 
 /// After the player left a network game while the app was in the background.
 void showLeftNetworkGameNotice();
+
+/// At the main menu, once after a launch: the app was closed while in the background, after the game was saved there,
+/// so Continue goes on from there.
+void showClosedInBackgroundNotice();

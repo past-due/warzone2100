@@ -786,6 +786,22 @@ int wzAndroidImeInsetBottom()
 	});
 }
 
+static std::string stringFromJava(JNIEnv *env, jstring string)
+{
+	std::string result;
+	if (string == nullptr)
+	{
+		return result;
+	}
+	const char *chars = env->GetStringUTFChars(string, nullptr);
+	if (chars != nullptr)
+	{
+		result = chars;
+		env->ReleaseStringUTFChars(string, chars);
+	}
+	return result;
+}
+
 // MARK: - Notifications
 
 static void SDLCALL notificationPermissionResult(void * /*userdata*/, const char * /*permission*/, bool granted)
@@ -802,6 +818,74 @@ void wzAndroidRequestNotificationPermission()
 	if (!SDL_RequestAndroidPermission("android.permission.POST_NOTIFICATIONS", notificationPermissionResult, nullptr))
 	{
 		debug(LOG_WZ, "Failed to request the permission to show notifications: %s", SDL_GetError());
+	}
+}
+
+// MARK: - Last run's end (WarzoneActivity.takeLastExitInfo, WZ2100ExitInfo.java)
+
+nonstd::optional<WzAndroidExitInfo> wzAndroidTakeLastExitInfo()
+{
+	using Result = nonstd::optional<WzAndroidExitInfo>;
+	return withActivity<Result>(nonstd::nullopt, [](JNIEnv *env, jobject activity, jclass cls) -> Result {
+		jmethodID method = env->GetMethodID(cls, "takeLastExitInfo", "()[Ljava/lang/String;");
+		if (method == nullptr || env->ExceptionCheck())
+		{
+			return nonstd::nullopt;
+		}
+		auto fields = static_cast<jobjectArray>(env->CallObjectMethod(activity, method));
+		if (fields == nullptr || env->ExceptionCheck())
+		{
+			return nonstd::nullopt;
+		}
+		std::vector<std::string> values;
+		const jsize count = env->GetArrayLength(fields);
+		for (jsize i = 0; i < count; ++i)
+		{
+			auto value = static_cast<jstring>(env->GetObjectArrayElement(fields, i));
+			values.push_back(stringFromJava(env, value));
+			if (value != nullptr)
+			{
+				env->DeleteLocalRef(value);
+			}
+		}
+		env->DeleteLocalRef(fields);
+		if (values.size() < 7)
+		{
+			return nonstd::nullopt;
+		}
+		WzAndroidExitInfo info;
+		info.reason = atoi(values[0].c_str());
+		info.status = atoi(values[1].c_str());
+		info.importance = atoi(values[2].c_str());
+		info.timestampMs = strtoll(values[3].c_str(), nullptr, 10);
+		info.pssKb = strtoll(values[4].c_str(), nullptr, 10);
+		info.rssKb = strtoll(values[5].c_str(), nullptr, 10);
+		info.description = values[6];
+		return info;
+	});
+}
+
+const char *wzAndroidExitReasonName(int reason)
+{
+	switch (reason)
+	{
+		case 1: return "exited";
+		case 2: return "killed by a signal";
+		case 3: return "low memory";
+		case 4: return "Java crash";
+		case 5: return "native crash";
+		case 6: return "not responding (ANR)";
+		case 7: return "failed to start";
+		case 8: return "a permission changed";
+		case 9: return "excessive resource use";
+		case 10: return "closed by the user";
+		case 11: return "stopped by the user";
+		case 12: return "a dependency died";
+		case 13: return "other";
+		case 14: return "frozen";
+		case 15: return "package state changed";
+		case 16: return "package updated";
+		default: return "unknown";
 	}
 }
 

@@ -30,6 +30,17 @@
 // Handles the OS's app lifecycle events (lib/framework/wzapp_lifecycle.h): mobile OSes may suspend or
 // kill the app at any time once it is in the background.
 void initAppLifecycleHandling();
+// Whether the app was closed (ex. killed by the OS) while in the background, after the game was saved there. True once
+// per launch.
+bool takeClosedInBackgroundAfterSave();
+// Why the previous run ended, where the OS says (Android 11+)
+enum class LastRunEnd
+{
+	Unknown,
+	LowMemory,	///< the OS freed its memory
+	ByPlayer,	///< ex. closed from the recent apps
+};
+LastRunEnd lastRunEnd();
 
 // How long a network game keeps going while the app is in the background, before the player leaves it
 constexpr unsigned NETWORK_GAME_BACKGROUND_GRACE_SECONDS = 45;

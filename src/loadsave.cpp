@@ -811,7 +811,7 @@ bool autoSaveNow()
 	if (lastAutoSaveGameTime.has_value() && gameTime >= lastAutoSaveGameTime.value() && gameTime - lastAutoSaveGameTime.value() < minInterval)
 	{
 		debug(LOG_SAVEGAME, "Skipping autosave: the last one was %u ms of game time ago", gameTime - lastAutoSaveGameTime.value());
-		return false;
+		return true;
 	}
 	// Runs now (gameStateCaptureSafe()), unless earlier captures are still queued: then it runs after them.
 	// (The preview is the next frame drawn: in the background, the first one back.)

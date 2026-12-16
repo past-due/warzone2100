@@ -152,7 +152,7 @@ bool autoSave(bool force = false);
 /// Autosave right away, rather than at the next frame like autoSave(), for when the app goes to the background
 /// (and the OS may kill it). Only when autoSave() would save, the game is running and not loading, and the game
 /// state can be captured exactly now, and not again within a minute of game time of the last autosave.
-/// Returns true if it saved.
+/// Returns true if the game is saved: now, or by that autosave.
 bool autoSaveNow();
 /// The game ended: the next autoSaveNow() saves whatever the time of the last autosave
 void autoSaveGameEnded();

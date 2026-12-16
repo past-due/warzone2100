@@ -183,4 +183,19 @@ int wzAndroidImeInsetBottom();
 // request once the user has denied it twice.)
 void wzAndroidRequestNotificationPermission();
 
+// Why the app's previous process ended (ApplicationExitInfo, Android 11+), handed over once
+struct WzAndroidExitInfo
+{
+	int reason = 0;				// ApplicationExitInfo.REASON_*
+	int status = 0;				// the exit status, or the signal
+	int importance = 0;			// ActivityManager.RunningAppProcessInfo.IMPORTANCE_* when it ended
+	int64_t timestampMs = 0;	// ms since the epoch
+	int64_t pssKb = 0;
+	int64_t rssKb = 0;
+	std::string description;
+};
+nonstd::optional<WzAndroidExitInfo> wzAndroidTakeLastExitInfo();
+// For the log
+const char *wzAndroidExitReasonName(int reason);
+
 #endif // defined(__ANDROID__)

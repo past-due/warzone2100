@@ -13,9 +13,9 @@
 		<include domain="file" path="favoriteMaps.json" />
 		<include domain="file" path="profiles/" />
 	</cloud-backup>
-	<!-- Transfers to a new device: everything but logs, the caches, the download manager's folder and the downloaded campaign videos
-	     (over 1 GB, and they can be downloaded again), and the lobby's device attestation tokens (for keys that stay on
-	     this device) -->
+	<!-- Transfers to a new device: everything but logs, the caches, the download manager's folder, the downloaded campaign videos
+	     (over 1 GB, and they can be downloaded again), the lobby's device attestation tokens (for keys that stay on
+	     this device), and the marker of a game saved as the app went to the background (for its notice at launch) -->
 	<device-transfer>
 		<exclude domain="file" path="logs/" />
 		<exclude domain="file" path="cache/" />
@@ -23,6 +23,7 @@
 		<exclude domain="file" path="sequences.wz" />
 		<exclude domain="file" path="sequences.wz.new" />
 		<exclude domain="file" path="deviceattestation.json" />
+		<exclude domain="file" path="savedinbackground" />
 		<exclude domain="external" path="." />
 	</device-transfer>
 </data-extraction-rules>

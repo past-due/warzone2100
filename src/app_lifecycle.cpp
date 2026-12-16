@@ -28,6 +28,7 @@
 #include "app_lifecycle.h"
 
 #include "lib/framework/frame.h"
+#include "lib/framework/file.h"
 #include "lib/framework/resource_loading_controller.h"
 #include "lib/framework/wzapp.h"
 #include "lib/framework/wzapp_lifecycle.h"
@@ -52,6 +53,8 @@
 #include "titleui/mainmenu.h"
 #endif
 
+#include <cinttypes>
+
 #if defined(__linux__)
 #include <time.h>
 #endif
@@ -73,6 +76,11 @@ static uint64_t backgroundDeadline = 0;			// (backgroundTicks())
 static uint64_t lastBackgroundFrameTicks = 0;
 // Whether game sounds are paused while a network game keeps going in the background
 static bool gameSoundsPausedInBackground = false;
+// Written once the game is saved as the app goes to the background, and deleted when it returns: still there at launch,
+// the app was closed in the background
+static const char *SAVED_IN_BACKGROUND_MARKER = "savedinbackground";
+static bool closedInBackgroundAfterSave = false;
+static LastRunEnd lastRunEndReason = LastRunEnd::Unknown;
 
 // Milliseconds on a clock that keeps counting while the device is suspended (SDL's doesn't on Android), so the checks
 // in the background see a suspend
@@ -253,8 +261,62 @@ void updateDisplaySleep()
 #endif
 }
 
+LastRunEnd lastRunEnd()
+{
+	return lastRunEndReason;
+}
+
+#if defined(__ANDROID__)
+static void logLastRunEnd()
+{
+	auto exit = wzAndroidTakeLastExitInfo();
+	if (!exit.has_value())
+	{
+		return;
+	}
+	const time_t when = static_cast<time_t>(exit->timestampMs / 1000);
+	char whenText[32] = "?";
+	if (const tm *local = localtime(&when))
+	{
+		strftime(whenText, sizeof(whenText), "%Y-%m-%d %H:%M:%S", local);
+	}
+	debug(LOG_INFO, "The last run ended: %s (%d%s%s), status %d, importance %d, at %s, PSS %" PRId64 " MB, "
+		"RSS %" PRId64 " MB",
+		wzAndroidExitReasonName(exit->reason), exit->reason, exit->description.empty() ? "" : ": ",
+		exit->description.c_str(), exit->status, exit->importance, whenText,
+		exit->pssKb / 1024, exit->rssKb / 1024);
+	switch (exit->reason)
+	{
+		case 3: // REASON_LOW_MEMORY
+			lastRunEndReason = LastRunEnd::LowMemory;
+			break;
+		case 10: // REASON_USER_REQUESTED
+		case 11: // REASON_USER_STOPPED
+			lastRunEndReason = LastRunEnd::ByPlayer;
+			break;
+		default:
+			break;
+	}
+}
+#endif
+
+bool takeClosedInBackgroundAfterSave()
+{
+	const bool closed = closedInBackgroundAfterSave;
+	closedInBackgroundAfterSave = false;
+	return closed;
+}
+
 void initAppLifecycleHandling()
 {
+#if defined(__ANDROID__)
+	logLastRunEnd();
+#endif
+	if (PHYSFS_exists(SAVED_IN_BACKGROUND_MARKER))
+	{
+		closedInBackgroundAfterSave = true;
+		PHYSFS_delete(SAVED_IN_BACKGROUND_MARKER);
+	}
 	// (Called as soon as the OS reports the event, possibly from inside a blocking load: see wzSetAppLifecycleHandler.)
 	wzSetAppLifecycleHandler([](WzAppLifecycleEvent lifecycleEvent) {
 		switch (lifecycleEvent)
@@ -280,6 +342,8 @@ void initAppLifecycleHandling()
 					if (autoSaveNow())
 					{
 						debug(LOG_INFO, "Saved in the background");
+						const char marker[] = "1";
+						saveFile(SAVED_IN_BACKGROUND_MARKER, marker, sizeof(marker) - 1);
 					}
 					// Opening the in-game menu pauses single-player games (it does not pause network games)
 					if (!InGameOpUp && !NetPlay.bComms)
@@ -293,6 +357,10 @@ void initAppLifecycleHandling()
 			case WzAppLifecycleEvent::DidEnterForeground:
 				debug(LOG_INFO, "Back to the foreground");
 				audio_SetDevicePaused(false);
+				if (PHYSFS_exists(SAVED_IN_BACKGROUND_MARKER))
+				{
+					PHYSFS_delete(SAVED_IN_BACKGROUND_MARKER);
+				}
 				if (keepingNetworkGameGoing)
 				{
 					stopKeepingNetworkGameGoing();

@@ -82,6 +82,11 @@ public class WarzoneActivity extends SDLActivity {
 		updateGameBack();
 	}
 
+	/** See WZ2100ExitInfo.take(). Called from the native side, on the game's thread. */
+	public String[] takeLastExitInfo() {
+		return WZ2100ExitInfo.take(this);
+	}
+
 	// Where Back goes (UI thread): to the game, as a press of the Back key (which it takes as Escape), or out of the
 	// app, to the home screen as the system does (see setBackLeavesApp)
 	private boolean backLeavesApp = false;

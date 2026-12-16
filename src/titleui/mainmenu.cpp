@@ -50,6 +50,7 @@
 #include "../hci.h"
 #include "../loadsave.h"
 #include "../main.h"
+#include "../mobile_notices.h"
 #include "../modding.h"
 #include "../seqdisp.h"
 #include "../updatemanager.h"
@@ -1903,6 +1904,7 @@ void WzMainMenuTitleUI::start()
 {
 	intRemoveReticule();
 	ActivityManager::instance().navigateToMenu("Main");
+	showClosedInBackgroundNotice();
 #if defined(__ANDROID__)
 	debug(LOG_INFO, "At the main menu");
 #endif
