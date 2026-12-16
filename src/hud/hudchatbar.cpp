@@ -249,6 +249,7 @@ void HudChatBar::initialize(bool compactLayout, WzChatMode initialMode)
 	init.FontID = font_regular;
 	init.pBoxDisplay = displayNothing;
 	box = std::make_shared<W_EDITBOX>(&init);
+	box->setTextInputKind(WzTextInputKind::Chat);
 	PIELIGHT muted = skin().colors().textSecondary;
 	muted.byte.a = 170;
 	box->setPlaceholderTextColor(muted);

@@ -1745,6 +1745,7 @@ void LobbyScreen::openPasswordMenu(WIDGET &anchor)
 		}
 	};
 	auto field = LobbyTextField::make(_("Type a password"), MenuIcon::Lock, static_cast<int>(sizeof(NetPlay.gamePassword)) - 1);
+	field->setTextInputKind(WzTextInputKind::Password);
 	if (locked)
 	{
 		field->setText(WzString::fromUtf8(NetPlay.gamePassword));

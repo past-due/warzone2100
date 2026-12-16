@@ -178,9 +178,22 @@ struct WzTextInputRect
 	int width;
 	int height;
 };
-void StartTextInput(void* pTextInputRequester, const WzTextInputRect& textInputRect);
+// What a text field holds, for the platform's on-screen keyboard
+enum class WzTextInputKind
+{
+	Plain,		///< no automatic capitals or corrections (ex. names, searches)
+	Chat,		///< sentence capitals and corrections
+	Address,	///< a host name or address
+	Number,
+	Password,
+};
+void StartTextInput(void* pTextInputRequester, const WzTextInputRect& textInputRect, WzTextInputKind kind = WzTextInputKind::Plain);
 void StopTextInput(void* pTextInputResigner);
 bool isInTextInputMode();
+// Whether the platform ended the requester's text input itself (ex. Back dismissed Android's keyboard)
+bool wzTextInputDismissed(void* pTextInputRequester);
+// Shows the platform's on-screen keyboard again if it's hidden (ex. by its own hide key) and not suppressed
+void wzShowScreenKeyboardAgain(void* pTextInputRequester);
 
 // Whether starting text input will show the platform's on-screen keyboard (ex. on touch devices)
 bool wzSystemScreenKeyboardWillShow();

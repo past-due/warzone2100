@@ -670,6 +670,7 @@ void KnownPlayersPanel::buildDetail()
 	detail->addItem(aliasField);
 	detail->addItem(lobbyMakePlayerCardSection(text(_("Your note")).toUpper(), false));
 	noteField = LobbyTextArea::make(text(_("A note only you see")), KNOWNPLAYERS_NOTE_CHARACTERS, 3);
+	noteField->setTextInputKind(WzTextInputKind::Chat);
 	noteField->setText(text(entry->note));
 	detail->addItem(noteField);
 	std::string noted;

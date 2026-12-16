@@ -40,6 +40,7 @@
  */
 
 #include "lib/framework/frame.h"
+#include "lib/framework/wzapp.h"
 #include "lib/widget/widget.h"
 
 #include "menuskin.h"
@@ -368,6 +369,8 @@ public:
 	void setOnPaste(const std::function<WzString (const WzString &)> &transform);
 	/// Shows dots in place of the text (ex. for a password)
 	void setMasked(bool value);
+	/// What it holds, for the platform's on-screen keyboard
+	void setTextInputKind(WzTextInputKind kind);
 	/// Widens it past the skin's field width when the placeholder needs more room
 	void setFitsPlaceholder(bool value) { fitsPlaceholder = value; }
 	void activate() override;

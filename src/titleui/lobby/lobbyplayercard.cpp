@@ -1078,6 +1078,7 @@ static std::function<void ()> addLabelSection(LobbyMenu &menu, const LobbySlotVi
 		menu.addWidget(aliasField);
 		menu.addWidget(std::make_shared<PlayerCardSection>(text(_("Your note")).toUpper(), false, false));
 		auto noteField = LobbyTextArea::make(text(_("A note only you see")), PLAYERCARD_NOTE_CHARACTERS, 3);
+		noteField->setTextInputKind(WzTextInputKind::Chat);
 		noteField->setText(text(note));
 		menu.addWidget(noteField);
 		menu.addWidget(std::make_shared<PlayerCardCount>(noteField, PLAYERCARD_NOTE_CHARACTERS));

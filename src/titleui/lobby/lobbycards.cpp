@@ -737,6 +737,7 @@ void LobbyRulesCard::rebuild(const LobbyView &view)
 		addRow(_("Game name"), nameField);
 
 		passwordField = LobbyTextField::make(_("None"), MenuIcon::Lock, static_cast<int>(sizeof(NetPlay.gamePassword)) - 1);
+		passwordField->setTextInputKind(WzTextInputKind::Password);
 		passwordField->setLocked(!view.canEditPassword);
 		passwordField->setOnCommit([](LobbyTextField &, const WzString &text) {
 			lobbySetPassword(text.toUtf8().c_str());

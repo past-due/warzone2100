@@ -24,6 +24,7 @@
 #ifndef __INCLUDED_LIB_WIDGET_EDITBOX_H__
 #define __INCLUDED_LIB_WIDGET_EDITBOX_H__
 
+#include "lib/framework/wzapp.h"
 #include "widget.h"
 #include "widgbase.h"
 #include "lib/framework/wzstring.h"
@@ -74,6 +75,8 @@ public:
 	WzString getString() const override;
 	void setString(WzString string) override;
 	void setPlaceholder(WzString value);
+	/// What it holds, for the platform's on-screen keyboard
+	void setTextInputKind(WzTextInputKind kind) { textInputKind = kind; }
 	void setPlaceholderTextColor(optional<PIELIGHT> fixedPlaceholderTextColor);
 	/// The text's and the cursor's colors (instead of the form colors)
 	void setTextColor(optional<PIELIGHT> color);
@@ -111,6 +114,7 @@ public:
 	WzString	aText;						// The text in the edit box
 	WzString	placeholderText;
 	iV_fonts	FontID;
+	WzTextInputKind textInputKind = WzTextInputKind::Plain;
 	int			blinkOffset;				// Cursor should be visible at time blinkOffset.
 	int			maxStringSize;				// max characters string will accept
 	int			insPos;						// The insertion point in the buffer

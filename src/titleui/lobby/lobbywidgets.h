@@ -172,6 +172,8 @@ class LobbyTextField : public MenuControl
 public:
 	typedef std::function<void (LobbyTextField &, const WzString &text)> OnCommit;
 	static std::shared_ptr<LobbyTextField> make(const WzString &placeholder, nonstd::optional<MenuIcon> icon, int maxLength);
+	/// What it holds, for the platform's on-screen keyboard
+	void setTextInputKind(WzTextInputKind kind);
 	WzString getText() const;
 	/// Sets the text, unless someone is typing in it
 	void setText(const WzString &text);
@@ -226,6 +228,8 @@ class LobbyTextArea : public MenuControl
 public:
 	typedef std::function<void (LobbyTextArea &, const WzString &text)> OnCommit;
 	static std::shared_ptr<LobbyTextArea> make(const WzString &placeholder, int maxLength, int lines);
+	/// What it holds, for the platform's on-screen keyboard
+	void setTextInputKind(WzTextInputKind kind);
 	WzString getText() const;
 	/// Sets the text, unless someone is typing in it
 	void setText(const WzString &text);

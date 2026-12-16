@@ -1027,6 +1027,11 @@ void MenuSearchField::setMasked(bool value)
 	editBox->setMasked(value);
 }
 
+void MenuSearchField::setTextInputKind(WzTextInputKind kind)
+{
+	editBox->setTextInputKind(kind);
+}
+
 void MenuSearchField::activate()
 {
 	if (disabled)

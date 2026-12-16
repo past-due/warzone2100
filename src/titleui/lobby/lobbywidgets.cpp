@@ -1122,6 +1122,11 @@ std::shared_ptr<LobbyTextField> LobbyTextField::make(const WzString &placeholder
 	return field;
 }
 
+void LobbyTextField::setTextInputKind(WzTextInputKind kind)
+{
+	editBox->setTextInputKind(kind);
+}
+
 void LobbyTextField::initialize(const WzString &placeholder, int maxLength)
 {
 	editBox = std::make_shared<W_EDITBOX>();
@@ -1360,6 +1365,11 @@ std::shared_ptr<LobbyTextArea> LobbyTextArea::make(const WzString &placeholder, 
 	auto area = std::make_shared<LobbyTextArea>();
 	area->initialize(placeholder, maxLength, lines);
 	return area;
+}
+
+void LobbyTextArea::setTextInputKind(WzTextInputKind kind)
+{
+	editBox->setTextInputKind(kind);
 }
 
 void LobbyTextArea::initialize(const WzString &placeholder, int maxLength, int lineCount)

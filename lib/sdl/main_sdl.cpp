@@ -244,6 +244,8 @@ static InputKey	pInputBuffer[INPUT_MAXSTR];
 static InputKey	*pStartBuffer, *pEndBuffer;
 static utf_32_char *utf8Buf;				// is like the old 'unicode' from SDL 1.x
 void* GetTextEventsOwner = nullptr;
+static void* textInputDismissedOwner = nullptr;	// whose text input the platform ended
+static SDL_PropertiesID textInputProps = 0;		// the current text input's properties
 
 /* On-screen keyboard support */
 static uint32_t physicalKeyPressCount = 0;
@@ -614,7 +616,63 @@ void wzReleasePickedFile(const std::string &path)
 #endif
 }
 
-void StartTextInput(void* pTextInputRequester, const WzTextInputRect& textInputRect)
+// The platform can end text input itself (ex. Back dismissing Android's on-screen keyboard)
+static void noteTextInputEndedByPlatform()
+{
+	if (GetTextEventsOwner && WZwindow && !SDL_TextInputActive(WZwindow))
+	{
+		debug(LOG_INPUT, "The platform ended text input");
+		textInputDismissedOwner = GetTextEventsOwner;
+		GetTextEventsOwner = nullptr;
+	}
+}
+
+static void setTextInputProperties(WzTextInputKind kind)
+{
+	if (textInputProps == 0)
+	{
+		textInputProps = SDL_CreateProperties();
+	}
+	SDL_TextInputType type = SDL_TEXTINPUT_TYPE_TEXT;
+	SDL_Capitalization capitalization = SDL_CAPITALIZE_NONE;
+	bool autocorrect = false;
+	switch (kind)
+	{
+		case WzTextInputKind::Plain:
+			break;
+		case WzTextInputKind::Chat:
+			capitalization = SDL_CAPITALIZE_SENTENCES;
+			autocorrect = true;
+			break;
+		case WzTextInputKind::Address:
+			// (SDL has no address type)
+			type = SDL_TEXTINPUT_TYPE_TEXT_USERNAME;
+			break;
+		case WzTextInputKind::Number:
+			type = SDL_TEXTINPUT_TYPE_NUMBER;
+			break;
+		case WzTextInputKind::Password:
+			type = SDL_TEXTINPUT_TYPE_TEXT_PASSWORD_HIDDEN;
+			break;
+	}
+	SDL_SetNumberProperty(textInputProps, SDL_PROP_TEXTINPUT_TYPE_NUMBER, type);
+	SDL_SetNumberProperty(textInputProps, SDL_PROP_TEXTINPUT_CAPITALIZATION_NUMBER, capitalization);
+	SDL_SetBooleanProperty(textInputProps, SDL_PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, autocorrect);
+	SDL_SetBooleanProperty(textInputProps, SDL_PROP_TEXTINPUT_MULTILINE_BOOLEAN, false);
+#if defined(__ANDROID__)
+	if (kind == WzTextInputKind::Address)
+	{
+		// InputType: TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_URI | TYPE_TEXT_FLAG_NO_SUGGESTIONS
+		SDL_SetNumberProperty(textInputProps, SDL_PROP_TEXTINPUT_ANDROID_INPUTTYPE_NUMBER, 0x00000001 | 0x00000010 | 0x00080000);
+	}
+	else
+	{
+		SDL_ClearProperty(textInputProps, SDL_PROP_TEXTINPUT_ANDROID_INPUTTYPE_NUMBER);
+	}
+#endif
+}
+
+void StartTextInput(void* pTextInputRequester, const WzTextInputRect& textInputRect, WzTextInputKind kind)
 {
 	if (WZwindow == nullptr)
 	{
@@ -622,15 +680,22 @@ void StartTextInput(void* pTextInputRequester, const WzTextInputRect& textInputR
 		return;
 	}
 
+	noteTextInputEndedByPlatform();
+	if (pTextInputRequester == textInputDismissedOwner)
+	{
+		return;
+	}
 	if (!GetTextEventsOwner)
 	{
+		textInputDismissedOwner = nullptr;
 		SDL_Rect rect;
 		rect.x = textInputRect.x;
 		rect.y = textInputRect.y;
 		rect.w = textInputRect.width;
 		rect.h = textInputRect.height;
 		SDL_SetTextInputArea(WZwindow, &rect, 0);
-		SDL_StartTextInput(WZwindow);	// enable text events
+		setTextInputProperties(kind);
+		SDL_StartTextInputWithProperties(WZwindow, textInputProps);	// enable text events
 		debug(LOG_INPUT, "SDL text events started");
 	}
 	else if (pTextInputRequester != GetTextEventsOwner)
@@ -650,6 +715,11 @@ void StartTextInput(void* pTextInputRequester, const WzTextInputRect& textInputR
 
 void StopTextInput(void* pTextInputResigner)
 {
+	noteTextInputEndedByPlatform();
+	if (pTextInputResigner == textInputDismissedOwner)
+	{
+		textInputDismissedOwner = nullptr;
+	}
 	if (!GetTextEventsOwner)
 	{
 		debug(LOG_INPUT, "Ignoring StopTextInput call when text input is already disabled");
@@ -678,10 +748,30 @@ bool isInTextInputMode()
 		debug(LOG_WARNING, "isInTextInputMode called when window is not available");
 		return false;
 	}
+	noteTextInputEndedByPlatform();
 	bool result = (GetTextEventsOwner != nullptr);
 	ASSERT((SDL_TextInputActive(WZwindow) != false) == result,
 	       "How did GetTextEvents state and SDL_IsTextInputActive get out of sync?");
 	return result;
+}
+
+bool wzTextInputDismissed(void* pTextInputRequester)
+{
+	noteTextInputEndedByPlatform();
+	return pTextInputRequester != nullptr && pTextInputRequester == textInputDismissedOwner;
+}
+
+void wzShowScreenKeyboardAgain(void* pTextInputRequester)
+{
+	if (WZwindow == nullptr || pTextInputRequester != GetTextEventsOwner || !SDL_TextInputActive(WZwindow) || systemScreenKeyboardSuppressed)
+	{
+		return;
+	}
+	if (!SDL_ScreenKeyboardShown(WZwindow))
+	{
+		// (starting it again shows it)
+		SDL_StartTextInputWithProperties(WZwindow, textInputProps);
+	}
 }
 
 bool wzSystemScreenKeyboardWillShow()

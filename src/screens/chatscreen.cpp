@@ -373,6 +373,7 @@ void WzInGameChatBoxForm::geometryChanged()
 void WzInGameChatBoxForm::initialize(WzChatMode initialChatMode, const W_EDITBOX::OnTabHandler& onTabHandler)
 {
 	chatBox = std::make_shared<W_EDITBOX>();
+	chatBox->setTextInputKind(WzTextInputKind::Chat);
 	attach(chatBox);
 	chatBox->id = CHAT_EDITBOX;
 	chatBox->setGeometry(80, 2, 320, 16);

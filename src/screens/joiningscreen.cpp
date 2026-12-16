@@ -265,6 +265,7 @@ void WzJoiningPasswordPrompt::initialize(const OnSubmitFunc& _onSubmit)
 	auto weakSelf = std::weak_ptr<WzJoiningPasswordPrompt>(std::dynamic_pointer_cast<WzJoiningPasswordPrompt>(shared_from_this()));
 
 	passwordBox = std::make_shared<W_EDITBOX>();
+	passwordBox->setTextInputKind(WzTextInputKind::Password);
 	attach(passwordBox);
 	passwordBox->setGeometry(0, 0, 280, minPasswordBoxHeight);
 	passwordBox->setBoxColours(WZCOL_MENU_BORDER, WZCOL_MENU_BORDER, WZCOL_MENU_BACKGROUND);

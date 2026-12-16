@@ -1862,6 +1862,7 @@ private:
 		section.setText(WzString::fromUtf8(_("Last address")).toUpper());
 		std::weak_ptr<HubAddressPanel> weakSelf = std::static_pointer_cast<HubAddressPanel>(shared_from_this());
 		field = MenuSearchField::make(WzString::fromUtf8(_("GameID or IP:port")));
+		field->setTextInputKind(WzTextInputKind::Address);
 		field->setIcon(MenuIcon::Link);
 		field->setOnPaste(pastedAddress);
 		field->setOnReturn([weakSelf](MenuSearchField &) {

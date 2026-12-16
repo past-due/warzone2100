@@ -310,6 +310,7 @@ private:
 		init.pBoxDisplay = displayNothing;
 		box = std::make_shared<W_EDITBOX>(&init);
 		box->setMaxStringSize(MAX_CONSOLE_STRING_LENGTH - 1);
+		box->setTextInputKind(WzTextInputKind::Chat);
 		// Swallow the Enter or Esc that ends editing, as the screen runs after the bar and would act on it too
 		// (ex. Esc would leave the lobby)
 		box->setOnReturnHandler([weakSelf](W_EDITBOX &widg) {
@@ -438,6 +439,7 @@ void LobbyChat::initialize()
 	attach(list);
 
 	field = LobbyTextField::make(_("Say something to everyone in the lobby"), MenuIcon::Chat, MAX_CONSOLE_STRING_LENGTH - 1);
+	field->setTextInputKind(WzTextInputKind::Chat);
 	field->setClearsOnCommit(true);
 	field->setOnCommit([weak](LobbyTextField &, const WzString &text) {
 		if (auto self = weak.lock())

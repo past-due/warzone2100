@@ -218,6 +218,7 @@ void JoinDialogPanel::show(const JoinDialogView &newView)
 		passwordField = MenuSearchField::make(WzString::fromUtf8(_("Password")));
 		passwordField->setIcon(MenuIcon::Lock);
 		passwordField->setMasked(true);
+		passwordField->setTextInputKind(WzTextInputKind::Password);
 		std::weak_ptr<JoinDialogPanel> weakSelf = std::static_pointer_cast<JoinDialogPanel>(shared_from_this());
 		passwordField->setOnReturn([weakSelf](MenuSearchField &) {
 			if (auto self = weakSelf.lock())

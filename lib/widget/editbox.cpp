@@ -380,7 +380,20 @@ void W_EDITBOX::run(W_CONTEXT *psContext)
 		return;
 	}
 	dirty = true;
-	StartTextInput(this, {screenPosX(), screenPosY(), width(), height()});
+	StartTextInput(this, {screenPosX(), screenPosY(), width(), height()}, textInputKind);
+	if (wzTextInputDismissed(this))
+	{
+		// The platform ended text input (ex. Back dismissed the on-screen keyboard)
+		if (auto lockedScreen = screenPointer.lock())
+		{
+			lockedScreen->setFocus(nullptr);
+		}
+		else
+		{
+			stopEditing();
+		}
+		return;
+	}
 	currentlyEditingBox = std::static_pointer_cast<W_EDITBOX>(shared_from_this());
 	/* If there is a mouse click outside of the edit box (and the on-screen keyboard) - stop editing */
 	int mx = psContext->mx;
@@ -670,6 +683,10 @@ void W_EDITBOX::clicked(W_CONTEXT *psContext, WIDGET_KEY)
 	// Cursor should be visible instantly.
 	blinkOffset = wzGetTicks();
 
+	if ((state & WEDBS_MASK) != WEDBS_FIXED)
+	{
+		wzShowScreenKeyboardAgain(this);
+	}
 	if ((state & WEDBS_MASK) == WEDBS_FIXED)
 	{
 		if (AudioCallback && !suppressAudioCallback)
