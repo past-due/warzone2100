@@ -49,6 +49,7 @@
 #include "../frontend.h"
 #include "../hci.h"
 #include "../loadsave.h"
+#include "../main.h"
 #include "../modding.h"
 #include "../seqdisp.h"
 #include "../updatemanager.h"
@@ -1971,4 +1972,10 @@ void WzMainMenuTitleUI::rebuild(bool resetHighlight)
 		form->resetHighlight();
 	}
 	form->build();
+}
+
+bool mainMenuAtTop()
+{
+	return GetGameMode() == GS_TITLE_SCREEN && dynamic_cast<WzMainMenuTitleUI *>(wzTitleUICurrent.get()) != nullptr
+		&& W_EDITBOX::currentEditBox() == nullptr && !menuOverlayOpen();
 }

@@ -27,12 +27,17 @@
 
 package net.wz2100.warzone2100;
 
+import android.annotation.TargetApi;
 import android.content.Context;
 import android.graphics.Rect;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Bundle;
 import android.util.Log;
+import android.view.KeyEvent;
 import android.view.View;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import java.util.Collections;
 
@@ -68,6 +73,77 @@ public class WarzoneActivity extends SDLActivity {
 			surface.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES);
 		}
 		return surface;
+	}
+
+	@Override
+	protected void onCreate(Bundle savedInstanceState) {
+		super.onCreate(savedInstanceState);
+		updateGameBack();
+	}
+
+	// Where Back goes (UI thread): to the game, as a press of the Back key (which it takes as Escape), or out of the
+	// app, to the home screen as the system does (see setBackLeavesApp)
+	private boolean backLeavesApp = false;
+	// From Android 13 (with enableOnBackInvokedCallback): Back for the game, registered while it goes there. Without
+	// it, the system does Back itself, with its predictive back-to-home animation.
+	private Object gameBack = null; // (a GameBack)
+
+	@TargetApi(33)
+	private static final class GameBack implements OnBackInvokedCallback {
+		boolean registered = false;
+
+		@Override
+		public void onBackInvoked() {
+			SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_BACK);
+			SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_BACK);
+		}
+	}
+
+	/**
+	 * Makes Back leave the app (to the home screen: the task moves to the background), or go to the game. Called from
+	 * the native side (wzAndroidSetBackLeavesApp), on the game's thread.
+	 */
+	public void setBackLeavesApp(final boolean leaves) {
+		runOnUiThread(() -> {
+			backLeavesApp = leaves;
+			updateGameBack();
+		});
+	}
+
+	private void updateGameBack() {
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+			updateGameBackCallback();
+		}
+	}
+
+	@TargetApi(33)
+	private void updateGameBackCallback() {
+		if (gameBack == null) {
+			gameBack = new GameBack();
+		}
+		GameBack callback = (GameBack) gameBack;
+		OnBackInvokedDispatcher dispatcher = getOnBackInvokedDispatcher();
+		if (!backLeavesApp && !callback.registered) {
+			dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+			callback.registered = true;
+		} else if (backLeavesApp && callback.registered) {
+			dispatcher.unregisterOnBackInvokedCallback(callback);
+			callback.registered = false;
+		}
+	}
+
+	/**
+	 * Before Android 13, Back is a press of the Back key, which SDL passes to the game.
+	 */
+	@Override
+	public boolean dispatchKeyEvent(KeyEvent event) {
+		if (backLeavesApp && event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+			if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+				moveTaskToBack(true);
+			}
+			return true;
+		}
+		return super.dispatchKeyEvent(event);
 	}
 
 	// Between onStop() and onStart(), SDL gets no lifecycle events to pass on to the game, unless the activity is

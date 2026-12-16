@@ -48,6 +48,9 @@
 #include "main.h"
 #include "mobile_notices.h"
 #include "multiplay.h"
+#if defined(__ANDROID__)
+#include "titleui/mainmenu.h"
+#endif
 
 #if defined(__linux__)
 #include <time.h>
@@ -177,6 +180,14 @@ void updateBackGesture()
 	{
 		current = excluded;
 		wzAndroidSetBackGestureExcluded(excluded);
+	}
+	// At the main menu's top Back leaves the app, as in other apps (Escape there highlights Quit)
+	const bool leavesApp = mainMenuAtTop();
+	static optional<bool> currentLeavesApp;
+	if (currentLeavesApp != leavesApp)
+	{
+		currentLeavesApp = leavesApp;
+		wzAndroidSetBackLeavesApp(leavesApp);
 	}
 #endif
 }

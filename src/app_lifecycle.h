@@ -43,5 +43,6 @@ void updateDisplaySleep();
 // Turns Wi-Fi power saving off during network games (Android only). Called every frame.
 void updateWifiLowLatency();
 
-// Keeps the back gesture from the screen's sides while a game is on screen (Android only). Called every frame.
+// Keeps the back gesture from the screen's sides while a game is on screen, and makes Back leave the app at the main
+// menu's top (Android only). Called every frame.
 void updateBackGesture();

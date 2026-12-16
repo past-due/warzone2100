@@ -162,6 +162,10 @@ void wzAndroidSetWifiLowLatency(bool enabled);
 // (WarzoneActivity.setBackGestureExcluded)
 void wzAndroidSetBackGestureExcluded(bool excluded);
 
+// Makes Back leave the app (to the home screen, the app in the background), or go to the game as Escape
+// (WarzoneActivity.setBackLeavesApp)
+void wzAndroidSetBackLeavesApp(bool leaves);
+
 // The on-screen keyboard's height in pixels (WarzoneActivity.imeInsetBottom): 0 while hidden,
 // -1 if Android can't tell (Android 10)
 int wzAndroidImeInsetBottom();

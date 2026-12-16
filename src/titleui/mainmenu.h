@@ -120,4 +120,8 @@ private:
 	std::shared_ptr<MainMenuForm> form;
 };
 
+/// Whether the main menu is on screen with nothing open over it and no text being typed (on Android, Back there leaves
+/// the app)
+bool mainMenuAtTop();
+
 #endif // __INCLUDED_SRC_TITLEUI_MAINMENU_H__

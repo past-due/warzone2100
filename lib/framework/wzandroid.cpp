@@ -748,6 +748,18 @@ void wzAndroidSetBackGestureExcluded(bool excluded)
 	});
 }
 
+void wzAndroidSetBackLeavesApp(bool leaves)
+{
+	withActivity<bool>(false, [leaves](JNIEnv *env, jobject activity, jclass cls) -> bool {
+		jmethodID method = env->GetMethodID(cls, "setBackLeavesApp", "(Z)V");
+		if (method != nullptr && !env->ExceptionCheck())
+		{
+			env->CallVoidMethod(activity, method, static_cast<jboolean>(leaves));
+		}
+		return true;
+	});
+}
+
 // MARK: - On-screen keyboard (WarzoneActivity.imeInsetBottom, WZ2100Surface.java)
 
 int wzAndroidImeInsetBottom()

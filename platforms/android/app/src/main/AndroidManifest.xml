@@ -33,7 +33,7 @@
 		android:dataExtractionRules="@xml/data_extraction_rules"
 		android:fullBackupContent="@xml/backup_rules"
 		android:hardwareAccelerated="true"
-		android:enableOnBackInvokedCallback="false"
+		android:enableOnBackInvokedCallback="true"
 		android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
 
 		<!-- Profiling over adb (simpleperf, heapprofd, Perfetto, Android Studio), also of the builds players run.
