@@ -748,6 +748,20 @@ void wzAndroidSetBackGestureExcluded(bool excluded)
 	});
 }
 
+// MARK: - On-screen keyboard (WarzoneActivity.imeInsetBottom, WZ2100Surface.java)
+
+int wzAndroidImeInsetBottom()
+{
+	return withActivity<int>(-1, [](JNIEnv *env, jobject activity, jclass cls) -> int {
+		jmethodID method = env->GetMethodID(cls, "imeInsetBottom", "()I");
+		if (method == nullptr || env->ExceptionCheck())
+		{
+			return -1;
+		}
+		return static_cast<int>(env->CallIntMethod(activity, method));
+	});
+}
+
 // MARK: - Notifications
 
 static void SDLCALL notificationPermissionResult(void * /*userdata*/, const char * /*permission*/, bool granted)

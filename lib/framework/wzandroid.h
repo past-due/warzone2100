@@ -162,6 +162,10 @@ void wzAndroidSetWifiLowLatency(bool enabled);
 // (WarzoneActivity.setBackGestureExcluded)
 void wzAndroidSetBackGestureExcluded(bool excluded);
 
+// The on-screen keyboard's height in pixels (WarzoneActivity.imeInsetBottom): 0 while hidden,
+// -1 if Android can't tell (Android 10)
+int wzAndroidImeInsetBottom();
+
 // Asks for the permission to show notifications (Android 13+), unless the app has it. (Android no longer shows the
 // request once the user has denied it twice.)
 void wzAndroidRequestNotificationPermission();

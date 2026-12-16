@@ -202,9 +202,12 @@ bool isInTextInputMode();
 bool wzTextInputDismissed(void* pTextInputRequester);
 // Shows the platform's on-screen keyboard again if it's hidden (ex. by its own hide key) and not suppressed
 void wzShowScreenKeyboardAgain(void* pTextInputRequester);
+// How much of the screen's bottom the platform's on-screen keyboard covers (0: none, or it can't tell)
+int wzScreenKeyboardCoveredHeight();
 
 // Whether starting text input will show the platform's on-screen keyboard (ex. on touch devices)
 bool wzSystemScreenKeyboardWillShow();
+// Holds back the platform's on-screen keyboard (it hides), or allows it again (it shows during text input)
 void wzSetSystemScreenKeyboardSuppressed(bool suppressed);
 bool wzSeemsLikeNonTouchPlatform();
 

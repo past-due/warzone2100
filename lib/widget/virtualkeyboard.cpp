@@ -51,6 +51,7 @@
 #include "lib/ivis_opengl/piepalette.h"
 #include "lib/ivis_opengl/textdraw.h"
 #include "lib/ivis_opengl/screen.h"
+#include "lib/ivis_opengl/pieclip.h"
 
 #include <algorithm>
 #include <cstring>
@@ -90,6 +91,8 @@ static bool sameRect(const WzRect& a, const WzRect& b)
 
 // MARK: - Module state
 
+class TypingLineWidget;
+
 struct VirtualKeyboardState
 {
 	VirtualKeyboardMode mode = VirtualKeyboardMode::Automatic;
@@ -98,6 +101,11 @@ struct VirtualKeyboardState
 	std::shared_ptr<W_SCREEN> screen;
 	std::shared_ptr<VirtualKeyboardForm> form;
 	bool visible = false;
+
+	// The typing line above the platform's on-screen keyboard
+	std::shared_ptr<W_SCREEN> typingLineScreen;
+	std::shared_ptr<TypingLineWidget> typingLine;
+	bool typingLineVisible = false;
 
 	// The current editing session
 	std::weak_ptr<W_EDITBOX> sessionEditBox;
@@ -278,6 +286,72 @@ static void injectText(const WzString& text)
 }
 
 // MARK: - Key widget
+
+// MARK: - The typing line
+
+// The text being edited, in a line of its own (over the built-in keyboard, or above the platform's)
+struct TypingLineCache
+{
+	WzString cached;
+	WzText text;
+};
+
+struct TypingLineCaret
+{
+	int x;
+	int y; ///< the text's top
+};
+
+// Draws the edit box's text and caret, scrolled to keep the caret in view, and returns the caret's position
+static nonstd::optional<TypingLineCaret> drawTypingLine(W_EDITBOX* editBox, int x0, int y0, int boxWidth, int boxHeight, TypingLineCache& cache)
+{
+	pie_DrawRoundedBox(static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(x0 + boxWidth), static_cast<float>(y0 + boxHeight),
+		pal_RGBA(4, 5, 9, 255), 4.f, pal_RGBA(60, 68, 90, 255), 1.f);
+	if (!editBox)
+	{
+		return nonstd::nullopt;
+	}
+	const WzString text = editBox->getString();
+	const int caret = std::clamp(editBox->insPos, 0, text.length());
+	const int textPadding = 6;
+	const int maxTextWidth = boxWidth - 2 * textPadding;
+
+	// scroll so the caret stays in view
+	int start = 0;
+	while (start < caret && static_cast<int>(iV_GetTextWidth(text.substr(static_cast<size_t>(start), static_cast<size_t>(caret - start)), font_regular)) > maxTextWidth - 12)
+	{
+		++start;
+	}
+	const WzString visible = text.substr(static_cast<size_t>(start));
+	const int caretOffset = static_cast<int>(iV_GetTextWidth(text.substr(static_cast<size_t>(start), static_cast<size_t>(caret - start)), font_regular));
+
+	const int textX = x0 + textPadding;
+	const int textY = y0 + (boxHeight - iV_GetTextLineSize(font_regular)) / 2 - iV_GetTextAboveBase(font_regular);
+	if (cache.cached != visible)
+	{
+		cache.cached = visible;
+		cache.text.setText(visible, font_regular);
+	}
+	cache.text.render(static_cast<float>(textX), static_cast<float>(textY), WZCOL_TEXT_BRIGHT, 0.f, maxTextWidth);
+
+	const int caretX = textX + caretOffset;
+	pie_BoxFill(caretX, y0 + 4, caretX + 2, y0 + boxHeight - 4, WZCOL_FORM_CURSOR);
+	return TypingLineCaret{caretX, textY};
+}
+
+// Above the platform's on-screen keyboard, while it covers the edit box
+class TypingLineWidget : public WIDGET
+{
+public:
+	void display(int xOffset, int yOffset) override
+	{
+		auto editBox = W_EDITBOX::currentEditBox();
+		drawTypingLine(editBox.get(), xOffset + x(), yOffset + y(), width(), height(), cache);
+	}
+
+private:
+	TypingLineCache cache;
+};
 
 class VirtualKeyWidget : public WIDGET
 {
@@ -1002,53 +1076,19 @@ private:
 		gamepadCursorJumpTo(item->screenPosX() + item->width() / 2, item->screenPosY() + item->height() / 2);
 	}
 
-	// Shows the text being edited
+	// Shows the text being edited, followed by a pending dead key
 	void displayEchoLine(int x0, int y0, int boxWidth, int boxHeight)
 	{
-		pie_DrawRoundedBox(static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(x0 + boxWidth), static_cast<float>(y0 + boxHeight),
-			pal_RGBA(4, 5, 9, 255), 4.f, pal_RGBA(60, 68, 90, 255), 1.f);
-
 		auto editBox = state().sessionEditBox.lock();
-		if (!editBox)
-		{
-			return;
-		}
-		const WzString text = editBox->getString();
-		const int caret = std::clamp(editBox->insPos, 0, text.length());
-		const int textPadding = 6;
-		const int maxTextWidth = boxWidth - 2 * textPadding;
-
-		// scroll so the caret stays in view
-		int start = 0;
-		while (start < caret && static_cast<int>(iV_GetTextWidth(text.substr(static_cast<size_t>(start), static_cast<size_t>(caret - start)), font_regular)) > maxTextWidth - 12)
-		{
-			++start;
-		}
-		const WzString visible = text.substr(static_cast<size_t>(start));
-		const int caretOffset = static_cast<int>(iV_GetTextWidth(text.substr(static_cast<size_t>(start), static_cast<size_t>(caret - start)), font_regular));
-
-		const int textX = x0 + textPadding;
-		const int textY = y0 + (boxHeight - iV_GetTextLineSize(font_regular)) / 2 - iV_GetTextAboveBase(font_regular);
-		if (echoCached != visible)
-		{
-			echoCached = visible;
-			echoText.setText(visible, font_regular);
-		}
-		echoText.render(static_cast<float>(textX), static_cast<float>(textY), WZCOL_TEXT_BRIGHT, 0.f, maxTextWidth);
-
-		// the caret, followed by a pending dead key
-		const int caretX = textX + caretOffset;
-		const int caretTop = y0 + 4;
-		const int caretBottom = y0 + boxHeight - 4;
-		pie_BoxFill(caretX, caretTop, caretX + 2, caretBottom, WZCOL_FORM_CURSOR);
-		if (typing.hasPendingDeadKey())
+		const auto caret = drawTypingLine(editBox.get(), x0, y0, boxWidth, boxHeight, echo);
+		if (caret.has_value() && typing.hasPendingDeadKey())
 		{
 			if (pendingCached != typing.pendingDeadLabel())
 			{
 				pendingCached = typing.pendingDeadLabel();
 				pendingText.setText(pendingCached, font_regular);
 			}
-			pendingText.render(static_cast<float>(caretX + 3), static_cast<float>(textY), WZCOL_YELLOW);
+			pendingText.render(static_cast<float>(caret->x + 3), static_cast<float>(caret->y), WZCOL_YELLOW);
 		}
 	}
 
@@ -1204,8 +1244,7 @@ private:
 	int glyphSize = 18;
 	iV_fonts labelFont = font_regular;
 
-	WzText echoText;
-	WzString echoCached;
+	TypingLineCache echo;
 	WzText pendingText;
 	WzString pendingCached;
 	std::vector<WzText> hintTexts;
@@ -1457,8 +1496,13 @@ static bool wantKeyboard()
 			return true;
 		case VirtualKeyboardMode::Automatic:
 			// once shown it stays for the session, even if the mouse moves
+#if defined(__ANDROID__)
+			// (touch types on Android's own keyboard)
+			return vk.sessionShown || inputActiveSource() == InputSource::Gamepad;
+#else
 			return vk.sessionShown
 				|| (inputActiveSource() != InputSource::KeyboardMouse && !wzSystemScreenKeyboardWillShow());
+#endif
 		case VirtualKeyboardMode::System:
 		case VirtualKeyboardMode::Disabled:
 			return false;
@@ -1470,7 +1514,67 @@ static void applySystemKeyboardPolicy()
 {
 	// the built-in keyboard replaces platform keyboards in these modes
 	const auto mode = state().mode;
+#if defined(__ANDROID__)
+	// (Automatic: applySessionKeyboardPolicy)
+	wzSetSystemScreenKeyboardSuppressed(mode != VirtualKeyboardMode::System);
+#else
 	wzSetSystemScreenKeyboardSuppressed(mode == VirtualKeyboardMode::BuiltIn || mode == VirtualKeyboardMode::Disabled);
+#endif
+}
+
+// Automatic, on Android: Android's keyboard shows only for an editing session the player asked for
+// (ex. by pressing the edit box), and not while the built-in keyboard shows
+static void applySessionKeyboardPolicy(bool hasEditBox)
+{
+#if defined(__ANDROID__)
+	auto& vk = state();
+	if (vk.mode == VirtualKeyboardMode::Automatic)
+	{
+		wzSetSystemScreenKeyboardSuppressed(!(hasEditBox && vk.sessionRequested && !vk.visible));
+	}
+#else
+	(void)hasEditBox;
+#endif
+}
+
+static void hideTypingLine()
+{
+	auto& vk = state();
+	if (vk.typingLineVisible)
+	{
+		widgRemoveOverlayScreen(vk.typingLineScreen);
+		vk.typingLineVisible = false;
+	}
+}
+
+// Above the platform's on-screen keyboard while it covers the edit box (the game isn't resized for it)
+static void updateTypingLine(const std::shared_ptr<W_EDITBOX>& editBox)
+{
+	auto& vk = state();
+	const int covered = (editBox && !vk.visible) ? wzScreenKeyboardCoveredHeight() : 0;
+	const int bufferWidth = static_cast<int>(pie_GetVideoBufferWidth());
+	const int bufferHeight = static_cast<int>(pie_GetVideoBufferHeight());
+	if (covered <= 0 || editBox->screenPosY() + editBox->height() <= bufferHeight - covered)
+	{
+		hideTypingLine();
+		return;
+	}
+	if (!vk.typingLineScreen)
+	{
+		vk.typingLineScreen = W_SCREEN::make();
+		// (it takes no clicks)
+		vk.typingLineScreen->psForm->hide();
+		vk.typingLine = std::make_shared<TypingLineWidget>();
+		vk.typingLineScreen->psForm->attach(vk.typingLine);
+	}
+	const int lineHeight = iV_GetTextLineSize(font_regular) + 12;
+	const int top = std::max(PANEL_MARGIN, bufferHeight - covered - PANEL_MARGIN - lineHeight);
+	vk.typingLine->setGeometry(PANEL_MARGIN, top, std::max(0, bufferWidth - 2 * PANEL_MARGIN), lineHeight);
+	if (!vk.typingLineVisible)
+	{
+		widgRegisterOverlayScreen(vk.typingLineScreen, std::numeric_limits<uint16_t>::max() - 1);
+		vk.typingLineVisible = true;
+	}
 }
 
 // MARK: - Public interface
@@ -1483,7 +1587,10 @@ void virtualKeyboardInit()
 void virtualKeyboardShutdown()
 {
 	hideKeyboard();
+	hideTypingLine();
 	auto& vk = state();
+	vk.typingLine.reset();
+	vk.typingLineScreen.reset();
 	vk.form.reset();
 	vk.screen.reset();
 	vk.sessionEditBox.reset();
@@ -1573,6 +1680,9 @@ void virtualKeyboardUpdate()
 	{
 		hideKeyboard();
 		vk.sessionEditBox.reset();
+		vk.sessionRequested = false;
+		applySessionKeyboardPolicy(false);
+		updateTypingLine(editBox);
 		return;
 	}
 
@@ -1605,9 +1715,13 @@ void virtualKeyboardUpdate()
 	if (!wantKeyboard())
 	{
 		hideKeyboard();
+		applySessionKeyboardPolicy(true);
+		updateTypingLine(editBox);
 		return;
 	}
 	showKeyboard(editBox);
+	applySessionKeyboardPolicy(true);
+	hideTypingLine();
 
 	const bool switchedLayout = vk.form->applyChosenLayout();
 	vk.form->updateGeometry(WzRect(editBox->screenPosX(), editBox->screenPosY(), editBox->width(), editBox->height()));

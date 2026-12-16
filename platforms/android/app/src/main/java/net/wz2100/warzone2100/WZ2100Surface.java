@@ -45,8 +45,15 @@ import org.libsdl.app.SDLSurface;
  * gesture navigation the strips run along every edge, so the HUD would be pushed in on every side of every
  * such phone. Here the safe area is the display cutout, the system bars and tappable elements while they're
  * shown, and an allowance for rounded corners.
+ *
+ * It also notes the on-screen keyboard's height (the game is full screen, so the keyboard covers it instead of
+ * resizing it).
  */
 class WZ2100Surface extends SDLSurface {
+	// The on-screen keyboard's height in pixels: 0 while hidden, -1 if Android can't tell (Android 10).
+	// Read on the game's thread.
+	static volatile int imeInsetBottom = -1;
+
 	WZ2100Surface(Context context) {
 		super(context);
 	}
@@ -57,8 +64,14 @@ class WZ2100Surface extends SDLSurface {
 		WindowInsets result = super.onApplyWindowInsets(v, insets);
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
 			reportSafeArea(insets);
+			imeInsetBottom = imeHeight(insets);
 		}
 		return result;
+	}
+
+	@TargetApi(30)
+	private static int imeHeight(WindowInsets insets) {
+		return insets.isVisible(WindowInsets.Type.ime()) ? insets.getInsets(WindowInsets.Type.ime()).bottom : 0;
 	}
 
 	@TargetApi(30)

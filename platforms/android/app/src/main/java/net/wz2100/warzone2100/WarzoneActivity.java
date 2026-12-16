@@ -185,6 +185,7 @@ public class WarzoneActivity extends SDLActivity {
 	public void networkGameServiceStop() {
 		WZ2100NetworkGameService.stop();
 	}
+
 	// The device key for device attestation (see WZ2100DeviceKey). Called from the native side (wzandroid.cpp), on a
 	// worker thread.
 
@@ -218,4 +219,11 @@ public class WarzoneActivity extends SDLActivity {
 		return Build.FINGERPRINT;
 	}
 
+	/**
+	 * The on-screen keyboard's height in pixels: 0 while hidden, -1 if Android can't tell (Android 10).
+	 * Called from the native side (wzAndroidImeInsetBottom), on the game's thread.
+	 */
+	public int imeInsetBottom() {
+		return WZ2100Surface.imeInsetBottom;
+	}
 }

@@ -44,6 +44,7 @@
 #include "wz_app_lifecycle.h"
 #if defined(__ANDROID__)
 #include "wz_android_sdl.h"
+#include "lib/framework/wzandroid.h"
 #endif
 #include "gfx_api_gl_sdl.h"
 #include "sdl_backend_private.h"
@@ -779,6 +780,27 @@ void wzShowScreenKeyboardAgain(void* pTextInputRequester)
 	}
 }
 
+int wzScreenKeyboardCoveredHeight()
+{
+	if (WZwindow == nullptr || !SDL_ScreenKeyboardShown(WZwindow))
+	{
+		return 0;
+	}
+#if defined(__ANDROID__)
+	int width = 0, height = 0, pixelWidth = 0, pixelHeight = 0;
+	if (!SDL_GetWindowSize(WZwindow, &width, &height) || !SDL_GetWindowSizeInPixels(WZwindow, &pixelWidth, &pixelHeight) || pixelHeight <= 0)
+	{
+		return 0;
+	}
+	const int imePixels = wzAndroidImeInsetBottom();
+	// (Android 10 doesn't tell: half the screen)
+	const float windowUnits = (imePixels < 0) ? static_cast<float>(height) / 2.f : static_cast<float>(imePixels) * static_cast<float>(height) / static_cast<float>(pixelHeight);
+	return static_cast<int>(std::ceil((current_displayScaleFactor > 1.0f) ? windowUnits / current_displayScaleFactor : windowUnits));
+#else
+	return 0;
+#endif
+}
+
 bool wzSystemScreenKeyboardWillShow()
 {
 	// mirrors SDL's logic for showing the screen keyboard when text input starts
@@ -814,14 +836,30 @@ void wzSetSystemScreenKeyboardSuppressed(bool suppressed)
 		return;
 	}
 	systemScreenKeyboardSuppressed = suppressed;
+	const bool textInputActive = (WZwindow != nullptr && GetTextEventsOwner != nullptr && SDL_TextInputActive(WZwindow));
 	if (suppressed)
 	{
+		// (stopping text input hides the keyboard, and it starts again without one. SDL only hides it while the hint
+		// still lets it show one, so before setting it.)
+		const bool hideShown = textInputActive && SDL_ScreenKeyboardShown(WZwindow);
+		if (hideShown)
+		{
+			SDL_StopTextInput(WZwindow);
+		}
 		// overrides SDL's default, and (with SDL 3.4.12+) the Steam keyboard hint too
 		SDL_SetHintWithPriority(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0", SDL_HINT_OVERRIDE);
+		if (hideShown)
+		{
+			SDL_StartTextInputWithProperties(WZwindow, textInputProps);
+		}
 	}
 	else
 	{
 		SDL_ResetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD);
+		if (textInputActive && !SDL_ScreenKeyboardShown(WZwindow))
+		{
+			SDL_StartTextInputWithProperties(WZwindow, textInputProps);
+		}
 	}
 	debug(LOG_INPUT, "Platform screen keyboards %s", suppressed ? "suppressed" : "allowed");
 }
@@ -2319,7 +2357,11 @@ static void inputHandleKeyEvent(SDL_KeyboardEvent *keyEvent)
 	{
 	case SDL_EVENT_KEY_DOWN :
 	{
-		++physicalKeyPressCount;
+		// (an on-screen keyboard sends some keys as key events, ex. Android's Return and Backspace)
+		if (WZwindow == nullptr || !SDL_ScreenKeyboardShown(WZwindow))
+		{
+			++physicalKeyPressCount;
+		}
 		unsigned vk = 0;
 		switch (keyEvent->key)
 		{
