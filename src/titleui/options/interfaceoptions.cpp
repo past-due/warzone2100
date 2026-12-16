@@ -182,6 +182,10 @@ std::shared_ptr<OptionsForm> makeInterfaceOptionsForm(bool inGame, const std::fu
 					return false;
 				}
 				war_SetDisplayScale(newValue);
+#if defined(__ANDROID__)
+				// (Chosen here: kept over the screen density's display scale, at the next launch)
+				war_setAutoAdjustDisplayScale(false);
+#endif
 				widgScheduleTask([weakOptionsForm]() {
 					auto strongOptionsForm = weakOptionsForm.lock();
 					if (strongOptionsForm)

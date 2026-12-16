@@ -131,6 +131,32 @@ void frameShutDown()
 	resShutDown();
 }
 
+// (not in the backend, as lib/ivis_opengl and the unit tests link only the framework)
+#define MIN_WZ_GAMESCREEN_WIDTH 640
+#define MIN_WZ_GAMESCREEN_HEIGHT 480
+#define MIN_WZ_GAMESCREEN_HEIGHT_COMPACT 360
+
+#if defined(__ANDROID__)
+static bool compactMinimumScreenSize = true;
+#else
+static bool compactMinimumScreenSize = false;
+#endif
+
+unsigned int wzMinimumScreenWidth()
+{
+	return MIN_WZ_GAMESCREEN_WIDTH;
+}
+
+unsigned int wzMinimumScreenHeight()
+{
+	return (compactMinimumScreenSize) ? MIN_WZ_GAMESCREEN_HEIGHT_COMPACT : MIN_WZ_GAMESCREEN_HEIGHT;
+}
+
+void wzAllowCompactMinimumScreenSize()
+{
+	compactMinimumScreenSize = true;
+}
+
 void setMouseWarp(bool value)
 {
 	mousewarp = value;

@@ -675,14 +675,14 @@ bool loadConfig()
 	}
 	war_SetDisplayScale(static_cast<unsigned int>(displayScale));
 	war_setAutoAdjustDisplayScale(iniGetBool("autoAdjustDisplayScale", true).value());
-	// 640x480 is minimum that we will support, but default to something more sensible
+	// Default to something more sensible than the minimum that we will support
 	int width = iniGetInteger("width", war_GetWidth()).value();
 	int height = iniGetInteger("height", war_GetHeight()).value();
 	int screen = iniGetInteger("screen", 0).value();
-	if (width < 640 || height < 480)	// sanity check
+	if (width < static_cast<int>(wzMinimumScreenWidth()) || height < static_cast<int>(wzMinimumScreenHeight()))	// sanity check
 	{
-		width = 640;
-		height = 480;
+		width = wzMinimumScreenWidth();
+		height = wzMinimumScreenHeight();
 	}
 	pie_SetVideoBufferWidth(width);
 	pie_SetVideoBufferHeight(height);
@@ -696,7 +696,7 @@ bool loadConfig()
 	float fullscreenRefreshRate = iniGetFloat("fullscreenRefreshRate", war_GetFullscreenModeRefreshRate()).value();
 	int fullscreenScreen = iniGetInteger("fullscreenScreen", 0).value();
 	bool ignoreOldFullscreenValues = (!createdConfigFile && configVersion <= 3);
-	if (ignoreOldFullscreenValues || (fullscreenWidth != 0 && fullscreenWidth < 640) || (fullscreenHeight != 0 && fullscreenHeight < 480))	// sanity check
+	if (ignoreOldFullscreenValues || (fullscreenWidth != 0 && fullscreenWidth < static_cast<int>(wzMinimumScreenWidth())) || (fullscreenHeight != 0 && fullscreenHeight < static_cast<int>(wzMinimumScreenHeight())))	// sanity check
 	{
 		// set to special value (0x0) that reverts to the default for this display
 		fullscreenWidth = 0;

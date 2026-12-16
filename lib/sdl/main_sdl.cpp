@@ -2845,7 +2845,7 @@ void wzGetMinimumWindowSizeForDisplayScaleFactor(unsigned int *minWindowWidth, u
 	}
 	if (minWindowHeight != nullptr)
 	{
-		*minWindowHeight = (int)ceil(MIN_WZ_GAMESCREEN_HEIGHT * displayScaleFactor);
+		*minWindowHeight = (int)ceil(wzMinimumScreenHeight() * displayScaleFactor);
 	}
 }
 
@@ -2857,7 +2857,7 @@ void wzGetMaximumDisplayScaleFactorsForWindowSize(unsigned int width, unsigned i
 	}
 	if (vertScaleFactor != nullptr)
 	{
-		*vertScaleFactor = (float)height / (float)MIN_WZ_GAMESCREEN_HEIGHT;
+		*vertScaleFactor = (float)height / (float)wzMinimumScreenHeight();
 	}
 }
 
@@ -2981,6 +2981,54 @@ unsigned int wzGetDefaultBaseDisplayScale(int displayIndex)
 		return *displayScale;
 	}
 }
+
+#if defined(__ANDROID__)
+/// The display's density (its content scale) as a display scale: rounded down to an available one, or up on a phone (a
+/// screen under 600 dp across its shorter side, Android's smallest width for a tablet), where the interface is touched
+/// and its controls would otherwise be small
+static unsigned int wzAndroidDensityDisplayScale(SDL_DisplayID display, unsigned int shortSide)
+{
+	const float density = SDL_GetDisplayContentScale(display);
+	if (density <= 0.f || static_cast<float>(shortSide) / density >= 600.f)
+	{
+		return wzGetDefaultBaseDisplayScale(display);
+	}
+	auto availableDisplayScales = wzAvailableDisplayScales();
+	std::sort(availableDisplayScales.begin(), availableDisplayScales.end());
+	const unsigned int wanted = std::max<unsigned int>(static_cast<unsigned int>(std::lround(density * 100.f)), 100);
+	const auto displayScale = std::lower_bound(availableDisplayScales.begin(), availableDisplayScales.end(), wanted);
+	return (displayScale != availableDisplayScales.end()) ? *displayScale : availableDisplayScales.back();
+}
+
+/// About one logical pixel per density-independent pixel (dp): the display's density as the display scale
+/// (wzAndroidDensityDisplayScale), and no more than keeps a window of `width` x `height` at the minimum logical size or
+/// larger
+static unsigned int wzAndroidDisplayScaleForDensity(SDL_DisplayID display, unsigned int width, unsigned int height)
+{
+	const unsigned int displayScale = wzAndroidDensityDisplayScale(display, std::min(width, height));
+	const unsigned int fitting = wzGetMaximumDisplayScaleForWindowSize(width, height);
+	return (fitting >= 100) ? std::min(displayScale, fitting) : 100;
+}
+
+/// With the display scale automatic, follows the window's size and density: split screen, a freeform window
+/// (ChromeOS, DeX), and folding or unfolding a phone
+static void wzAndroidFollowWindowDisplayScale()
+{
+	int width = 0, height = 0;
+	if (!war_getAutoAdjustDisplayScale() || WZwindow == nullptr || !SDL_GetWindowSize(WZwindow, &width, &height)
+		|| width <= 0 || height <= 0)
+	{
+		return;
+	}
+	const unsigned int displayScale = wzAndroidDisplayScaleForDensity(SDL_GetDisplayForWindow(WZwindow),
+		static_cast<unsigned int>(width), static_cast<unsigned int>(height));
+	if (displayScale != current_displayScale && wzChangeDisplayScale(displayScale))
+	{
+		debug(LOG_INFO, "Display Scale for a %dx%d window: %u%%", width, height, displayScale);
+		war_SetDisplayScale(displayScale);
+	}
+}
+#endif
 
 bool wzChangeDisplayScale(unsigned int displayScale)
 {
@@ -3171,9 +3219,9 @@ static bool wzChangeFullscreenDisplayModeImmediate(optional<screeninfo> config)
 		return false;
 	}
 
-	if ((closest.w < MIN_WZ_GAMESCREEN_WIDTH) || (closest.h < MIN_WZ_GAMESCREEN_HEIGHT))
+	if ((closest.w < static_cast<int>(wzMinimumScreenWidth())) || (closest.h < static_cast<int>(wzMinimumScreenHeight())))
 	{
-		debug(LOG_INFO, "Closest fullscreen mode minimum logical resolution < %d x %d", MIN_WZ_GAMESCREEN_WIDTH, MIN_WZ_GAMESCREEN_HEIGHT);
+		debug(LOG_INFO, "Closest fullscreen mode minimum logical resolution < %u x %u", wzMinimumScreenWidth(), wzMinimumScreenHeight());
 		return false;
 	}
 
@@ -3713,9 +3761,9 @@ optional<SDL_gfx_api_Impl_Factory::Configuration> wzMainScreenSetup_CreateVideoW
 
 			const SDL_PixelFormatDetails *pixelFormatDetails = SDL_GetPixelFormatDetails(displaymode->format);
 
-			if ((displaymode->w < MIN_WZ_GAMESCREEN_WIDTH) || (displaymode->h < MIN_WZ_GAMESCREEN_HEIGHT))
+			if ((displaymode->w < static_cast<int>(wzMinimumScreenWidth())) || (displaymode->h < static_cast<int>(wzMinimumScreenHeight())))
 			{
-				debug(LOG_WZ, "Monitor mode logical resolution < %d x %d -- discarding entry", MIN_WZ_GAMESCREEN_WIDTH, MIN_WZ_GAMESCREEN_HEIGHT);
+				debug(LOG_WZ, "Monitor mode logical resolution < %u x %u -- discarding entry", wzMinimumScreenWidth(), wzMinimumScreenHeight());
 			}
 			else if (displaymode->refresh_rate < 59.f)
 			{
@@ -3796,6 +3844,25 @@ optional<SDL_gfx_api_Impl_Factory::Configuration> wzMainScreenSetup_CreateVideoW
 	}
 
 	screenIndex = war_GetScreen();
+
+#if defined(__ANDROID__)
+	if (war_getAutoAdjustDisplayScale())
+	{
+		// (The window is always fullscreen, so the adjustment below doesn't apply)
+		// (The game is in landscape, whichever way the display reports its size)
+		const SDL_DisplayID display = SDL_GetPrimaryDisplay();
+		const SDL_DisplayMode *mode = SDL_GetDesktopDisplayMode(display);
+		const unsigned int densityDisplayScale = (mode != nullptr && mode->w > 0 && mode->h > 0)
+			? wzAndroidDisplayScaleForDensity(display, static_cast<unsigned int>(std::max(mode->w, mode->h)),
+				static_cast<unsigned int>(std::min(mode->w, mode->h)))
+			: wzGetDefaultBaseDisplayScale(display);
+		if (densityDisplayScale != wzGetCurrentDisplayScale())
+		{
+			debug(LOG_WZ, "Display Scale for the screen's density: %u%% -> %u%%", wzGetCurrentDisplayScale(), densityDisplayScale);
+			setDisplayScale(densityDisplayScale);
+		}
+	}
+#endif
 
 	// Calculate the minimum window size (in *logical* points) given the current display scale
 	unsigned int minWindowWidth = 0, minWindowHeight = 0;
@@ -4612,6 +4679,9 @@ static void handleActiveEvent(SDL_Event *event)
 				}
 				else
 				{
+#if defined(__ANDROID__)
+					wzAndroidFollowWindowDisplayScale();
+#endif
 					wzReduceDisplayScalingIfNeeded(newWindowWidth, newWindowHeight);
 				}
 			}
@@ -4682,6 +4752,9 @@ static void handleActiveEvent(SDL_Event *event)
 			{
 				float scale = SDL_GetDisplayContentScale(SDL_GetDisplayForWindow(window));
 				debug(LOG_WZ, "SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED with display content scale: %f", scale);
+#if defined(__ANDROID__)
+				wzAndroidFollowWindowDisplayScale();
+#endif
 				// POSSIBLE TODO: Could try to automatically adjust the display scale setting if this changes...
 				// (We don't separate the WZ-configured display scale setting and the system-provided ContentDisplayScale currently, though)
 			}

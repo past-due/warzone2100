@@ -55,15 +55,15 @@ public class WarzoneActivity extends SDLActivity {
 	}
 
 	/**
-	 * Marks the game's view as sensitive for accessibility: only accessibility services that declare
-	 * themselves accessibility tools (isAccessibilityTool, ex. TalkBack, Switch Access, Voice Access)
-	 * can read it or interact with it.
+	 * The game's view (WZ2100Surface, for the safe area), marked as sensitive for accessibility: only
+	 * accessibility services that declare themselves accessibility tools (isAccessibilityTool, ex. TalkBack,
+	 * Switch Access, Voice Access) can read it or interact with it.
 	 * NOTE: Doesn't use setFilterTouchesWhenObscured, which drops touches under any overlay (ex. a screen
 	 * dimmer).
 	 */
 	@Override
 	protected SDLSurface createSDLSurface(Context context) {
-		SDLSurface surface = super.createSDLSurface(context);
+		SDLSurface surface = new WZ2100Surface(context);
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
 			surface.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES);
 		}

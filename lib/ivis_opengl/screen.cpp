@@ -95,8 +95,8 @@ static void screen_RequestBackdropGeometryRefresh();
 /* Initialise the double buffered display */
 bool screenInitialise()
 {
-	screenWidth = MAX(screenWidth, 640);
-	screenHeight = MAX(screenHeight, 480);
+	screenWidth = MAX(screenWidth, wzMinimumScreenWidth());
+	screenHeight = MAX(screenHeight, wzMinimumScreenHeight());
 
 	pie_Skybox_Init();
 

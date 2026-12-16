@@ -116,6 +116,12 @@ WzScreenInsets wzGetSafeAreaInsets();
 /// Replaces the platform's safe area (ex. to try layouts for a camera cutout on a desktop), or with nullopt returns to it
 void wzSetSafeAreaInsetsOverride(optional<WzScreenInsets> insets);
 
+/// The smallest logical screen size: 640 x 480, or 640 x 360 on Android
+unsigned int wzMinimumScreenWidth();
+unsigned int wzMinimumScreenHeight();
+/// Test only: allows 640 x 360 on every platform (call this before the window is created)
+void wzAllowCompactMinimumScreenSize();
+
 bool wzHasClipboardText();
 WzString wzGetClipboardText();
 bool wzSetClipboardText(const char *text);

@@ -435,6 +435,7 @@ typedef enum
 	CLI_MENU_BACKGROUND,
 	CLI_MENU_SCENE_QUALITY,
 	CLI_MENU_SCENE_DIRECT,
+	CLI_COMPACT_MINIMUM,
 	CLI_MENU_SCENE_CAPTURE,
 	CLI_MENU_OCCASION,
 	CLI_MENU_TIMINGS,
@@ -577,6 +578,7 @@ static const struct poptOption *getOptionsTable()
 		{ "menu-background", POPT_ARG_STRING, CLI_MENU_BACKGROUND, N_("Main menu background for this session (not saved)"), "(classic, designbay, minimal)" },
 		{ "menu-scene-quality", POPT_ARG_STRING, CLI_MENU_SCENE_QUALITY, "Design Bay quality for this session (not saved)", "(auto, low, live, medium, high)", true },
 		{ "menu-scene-direct", POPT_ARG_NONE, CLI_MENU_SCENE_DIRECT, "Debug: draw the Design Bay without its render-graph passes", nullptr, true },
+		{ "compact-minimum", POPT_ARG_NONE, CLI_COMPACT_MINIMUM, "Test only: allow a logical screen down to 640x360, as on Android", nullptr, true },
 		{ "menu-scene-capture", POPT_ARG_STRING, CLI_MENU_SCENE_CAPTURE, "Debug: a reproducible Design Bay run, frozen at a scene time", "SECONDS[:SEED[:STEP[:FROM-TO]]]", true },
 		{ "menu-scene-timings", POPT_ARG_NONE, CLI_MENU_TIMINGS, "Debug: show the Design Bay's GPU time per render pass (this session)", nullptr, true },
 		{ "menu-scene-timings-frame", POPT_ARG_NONE, CLI_MENU_TIMINGS_FRAME, "Debug: as --menu-scene-timings, with only the GPU's frame span and the frame interval (no pass timed)", nullptr, true },
@@ -806,6 +808,11 @@ ParseCLIEarlyResult ParseCommandLineEarly(int argc, const char * const *argv)
 		switch (option)
 		{
 
+		case CLI_COMPACT_MINIMUM:
+			// (must be set before the configuration is read)
+			wzAllowCompactMinimumScreenSize();
+			break;
+
 		case CLI_CONFIGDIR:
 			// retrieve the configuration directory
 			token = poptGetOptArg(poptCon);
@@ -989,6 +996,7 @@ bool ParseCommandLine(int argc, const char * const *argv)
 		case CLI_WZ_CRASH_RPT:
 		case CLI_WZ_DEBUG_CRASH_HANDLER:
 		case CLI_CONVERT_SPECULAR_MAP:
+		case CLI_COMPACT_MINIMUM:
 			// These options are parsed in ParseCommandLineEarly() already, so ignore them
 			break;
 
@@ -1344,15 +1352,15 @@ bool ParseCommandLine(int argc, const char * const *argv)
 				{
 					qFatal("Invalid parameter specified (format is WIDTHxHEIGHT, e.g. 800x600)");
 				}
-				if (width < 640)
+				if (width < wzMinimumScreenWidth())
 				{
-					debug(LOG_ERROR, "Screen width < 640 unsupported, using 640");
-					width = 640;
+					debug(LOG_ERROR, "Screen width < %u unsupported, using %u", wzMinimumScreenWidth(), wzMinimumScreenWidth());
+					width = wzMinimumScreenWidth();
 				}
-				if (height < 480)
+				if (height < wzMinimumScreenHeight())
 				{
-					debug(LOG_ERROR, "Screen height < 480 unsupported, using 480");
-					height = 480;
+					debug(LOG_ERROR, "Screen height < %u unsupported, using %u", wzMinimumScreenHeight(), wzMinimumScreenHeight());
+					height = wzMinimumScreenHeight();
 				}
 				// tell the display system of the desired resolution
 				pie_SetVideoBufferWidth(width);
