@@ -58,6 +58,7 @@
 #include "../multiint.h"
 #include "../multijoin_helpers.h"
 #include "../multistat.h"
+#include "../networklink.h"
 #include "../profiles.h"
 #include "../warzoneconfig.h"
 
@@ -2583,6 +2584,19 @@ JoinDialogGame MultiplayerHubForm::dialogGame(const netlobby::GameListing &listi
 	return card;
 }
 
+static uint32_t weakSignalAskedFor = 0;
+
+// Whether to ask before joining as a player: once each time the Wi-Fi signal is weak
+static bool askBeforeJoining(bool asSpectator)
+{
+	if (asSpectator || wzNetworkLinkHint() != WzNetworkLinkHint::WeakWiFi || weakSignalAskedFor == wzNetworkLinkWeakWiFiEpisode())
+	{
+		return false;
+	}
+	weakSignalAskedFor = wzNetworkLinkWeakWiFiEpisode();
+	return true;
+}
+
 void MultiplayerHubForm::join(const netlobby::GameListing &listing, bool asSpectator)
 {
 	closePopovers();
@@ -2595,12 +2609,18 @@ void MultiplayerHubForm::join(const netlobby::GameListing &listing, bool asSpect
 		return;
 	}
 	std::weak_ptr<MultiplayerHubForm> weakSelf = std::static_pointer_cast<MultiplayerHubForm>(shared_from_this());
-	auto presenter = std::make_shared<MenuJoinPresenter>(card, asSpectator, [weakSelf, listing](bool spectator) {
+	const JoinRetry joinAgain = [weakSelf, listing](bool spectator) {
 		if (auto self = weakSelf.lock())
 		{
 			self->join(listing, spectator);
 		}
-	});
+	};
+	if (askBeforeJoining(asSpectator))
+	{
+		showWeakSignalJoinPrompt(card, joinAgain);
+		return;
+	}
+	auto presenter = std::make_shared<MenuJoinPresenter>(card, asSpectator, joinAgain);
 	joinLobbyGameListing(listing, asSpectator, presenter);
 }
 
@@ -2614,12 +2634,18 @@ void MultiplayerHubForm::joinAddress(const WzString &address, bool asSpectator)
 	card.viaLobby = !address.contains(WzUniCodepoint::fromASCII('.')) && !address.contains(WzUniCodepoint::fromASCII(':'));
 	lastJoined = card;
 	std::weak_ptr<MultiplayerHubForm> weakSelf = std::static_pointer_cast<MultiplayerHubForm>(shared_from_this());
-	auto presenter = std::make_shared<MenuJoinPresenter>(card, asSpectator, [weakSelf, address](bool spectator) {
+	const JoinRetry joinAgain = [weakSelf, address](bool spectator) {
 		if (auto self = weakSelf.lock())
 		{
 			self->joinAddress(address, spectator);
 		}
-	});
+	};
+	if (askBeforeJoining(asSpectator))
+	{
+		showWeakSignalJoinPrompt(card, joinAgain);
+		return;
+	}
+	auto presenter = std::make_shared<MenuJoinPresenter>(card, asSpectator, joinAgain);
 	const auto outcome = joinGameFromConnectionStr(address.toUtf8(), asSpectator, presenter);
 	if (outcome.has_value() && outcome.value() == JoinGameFromConnectionStrOutcome::Attempting_IP_Join)
 	{

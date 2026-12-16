@@ -103,10 +103,27 @@ WzNetworkCost wzCurrentNetworkCost()
 	}
 }
 
+#elif defined(__ANDROID__)
+
+#include "lib/framework/wzandroid.h"
+
+// ConnectivityManager: a network without NET_CAPABILITY_NOT_METERED, or roaming, is metered
+WzNetworkCost wzCurrentNetworkCost()
+{
+	switch (wzAndroidNetworkCost())
+	{
+		case 0:
+			return WzNetworkCost::Unmetered;
+		case 1:
+			return WzNetworkCost::Metered;
+		default:
+			return WzNetworkCost::Unknown;
+	}
+}
+
 #else
 
-// NOTE: Other platforms could ask ex. NWPathMonitor (macOS, iOS), ConnectivityManager (Android)
-// or NetworkManager (Linux)
+// NOTE: Other platforms could ask ex. NWPathMonitor (macOS, iOS) or NetworkManager (Linux)
 WzNetworkCost wzCurrentNetworkCost()
 {
 	return WzNetworkCost::Unknown;

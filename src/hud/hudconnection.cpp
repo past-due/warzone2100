@@ -44,6 +44,7 @@
 #include "../component.h"
 #include "../hci.h"
 #include "../multiplay.h"
+#include "../networklink.h"
 #include "../vectorimageloader.h"
 
 #include <algorithm>
@@ -76,6 +77,9 @@ constexpr uint32_t PULSE_MS = 1000;
 /// the other rows
 constexpr std::array<CONNECTION_STATUS, 4> PROBLEMS = {CONNECTIONSTATUS_PLAYER_DROPPED, CONNECTIONSTATUS_PLAYER_LEAVING,
                                                        CONNECTIONSTATUS_DESYNC, CONNECTIONSTATUS_WAITING_FOR_PLAYER};
+/// The row for your own weak Wi-Fi signal, after the problems
+constexpr CONNECTION_STATUS WEAK_SIGNAL = CONNECTIONSTATUS_NORMAL;
+constexpr size_t MAX_ROWS = PROBLEMS.size() + 1;
 
 /// The players' numbers: their positions, as the Classic warnings and the lobby show them
 const std::string POSITION_NAMES = "0123456789ABCDEFGHIJKLMNOPQRSTUV";
@@ -91,6 +95,7 @@ const char *iconPath(CONNECTION_STATUS status)
 	case CONNECTIONSTATUS_PLAYER_DROPPED: return "images/hud/icons/connection-dropped.svg";
 	case CONNECTIONSTATUS_PLAYER_LEAVING: return "images/hud/icons/connection-left.svg";
 	case CONNECTIONSTATUS_DESYNC: return "images/hud/icons/connection-desync.svg";
+	case WEAK_SIGNAL: return "images/hud/icons/connection-weak-wifi.svg";
 	default: return "images/hud/icons/connection-waiting.svg";
 	}
 }
@@ -102,6 +107,7 @@ const char *label(CONNECTION_STATUS status)
 	case CONNECTIONSTATUS_PLAYER_DROPPED: return _("Dropped");
 	case CONNECTIONSTATUS_PLAYER_LEAVING: return _("Player left");
 	case CONNECTIONSTATUS_DESYNC: return _("Desync");
+	case WEAK_SIGNAL: return _("Weak Wi-Fi");
 	default: return _("Waiting");
 	}
 }
@@ -208,6 +214,7 @@ private:
 		case CONNECTIONSTATUS_DESYNC:
 			return colors.stateBad;
 		case CONNECTIONSTATUS_PLAYER_LEAVING:
+		case WEAK_SIGNAL:
 			return colors.stateWarn;
 		default:
 			return mix(colors.textSecondary, colors.stateWarn, waitingSeverity());
@@ -258,6 +265,16 @@ private:
 			{
 				rows.push_back({status, std::move(players)});
 			}
+		}
+		// (the game doesn't wait for spectators but the host)
+		if (NetPlay.bComms && (!NetPlay.players[selectedPlayer].isSpectator || NetPlay.isHost) && wzNetworkLinkHint() == WzNetworkLinkHint::WeakWiFi)
+		{
+			present.emplace(WEAK_SIGNAL, selectedPlayer);
+			if (announced.count({WEAK_SIGNAL, selectedPlayer}) == 0)
+			{
+				announceUntil = realTime + ANNOUNCE_MS;
+			}
+			rows.push_back({WEAK_SIGNAL, {selectedPlayer}});
 		}
 		announced = std::move(present);
 	}
@@ -393,11 +410,11 @@ private:
 	bool hovered = false;
 	bool pinnedOpen = false;
 	std::array<WzText, 32> numbers;
-	std::array<WzText, PROBLEMS.size()> moreCounts;
+	std::array<WzText, MAX_ROWS> moreCounts;
 	WzText digits;
 	WzText regularLine;
 	WzText smallLine;
-	std::array<WzText, PROBLEMS.size()> labels;
+	std::array<WzText, MAX_ROWS> labels;
 	WzText seconds;
 	WzText moreText;
 	std::array<WzText, MAX_PLAYERS> nameTexts;
@@ -519,7 +536,7 @@ void hudUpdateConnectionPanel()
 		created->id = IDHUD_CONNECTION_PANEL;
 		created->setHelp(WidgetHelp()
 			.setTitle(_("Connection Problems"))
-			.setDescription(_("Players who dropped, left or are out of sync, and the player the game is waiting for. "
+			.setDescription(_("Players who dropped, left or are out of sync, the player the game is waiting for, and your own weak Wi-Fi signal. "
 			                  "Hover over or tap it for their names.")));
 		psWScreen->psForm->attach(created);
 		hudRightColumnSet(HudRightColumnSlot::Connection, created);

@@ -99,6 +99,9 @@ enum class JoinNoticeKind : uint8_t
 /// Shows a notice dialog over the menus, on its own overlay screen (Close or Esc closes it). Returns the screen
 std::shared_ptr<W_SCREEN> showJoinNotice(const JoinDialogGame &game, JoinNoticeKind kind, const WzString &message = WzString());
 
+/// Asks before joining as a player over a weak Wi-Fi signal: join anyway, or as a spectator if a seat is free
+std::shared_ptr<W_SCREEN> showWeakSignalJoinPrompt(const JoinDialogGame &game, const JoinRetry &join);
+
 /// One part of a join dialog, for tests: what it is and where (screen coordinates)
 struct JoinDialogPart
 {

@@ -142,6 +142,15 @@ bool wzAndroidNetworkGameServiceStart(uint32_t durationMs, const char *channelNa
 bool wzAndroidNetworkGameServiceActive();
 void wzAndroidNetworkGameServiceStop();
 
+// Whether the active network is metered: 1 if it is, 0 if not, -1 if Android can't tell (or there's no connection).
+// Main thread.
+int wzAndroidNetworkCost();
+
+// The default network (WarzoneActivity.networkLink): -1 if not known yet, else its kind * 2, plus 1 if it's Wi-Fi
+// with a weak signal (0 or 1 bar). Kinds: 0 none, 1 Wi-Fi, 2 mobile, 3 Ethernet, 4 other. `weakChangedMs`: the
+// milliseconds since it became or stopped being weak Wi-Fi.
+int wzAndroidNetworkLink(uint32_t &weakChangedMs);
+
 // The device key for device attestation: an ECDSA P-384 key in Android Keystore, in secure hardware
 // (WZ2100DeviceKey.java). Any thread (each call may block, generation for up to seconds).
 // Creates the key `alias` (replacing any), with the attestation challenge. Returns its attestation certificate chain,

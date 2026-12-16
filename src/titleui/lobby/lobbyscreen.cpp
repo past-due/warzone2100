@@ -46,6 +46,7 @@
 #include "src/multilobbyactions.h"
 #include "src/multiplay.h"
 #include "src/multistat.h"
+#include "src/networklink.h"
 #include "src/titleui/menu/menuframe.h"
 #include "src/titleui/menu/menukeyhints.h"
 #include "src/titleui/menu/menulist.h"
@@ -836,6 +837,7 @@ void LobbyScreen::readRoom()
 		shownPane = youWatch ? Pane::Spectators : Pane::Players;
 	}
 	youWereWatching = youWatch;
+	noteNetworkLink(youWatch);
 
 	// A move ends when its player can't move any more
 	if (moving.has_value())
@@ -1680,6 +1682,28 @@ void LobbyScreen::run(W_CONTEXT *)
 		// As the original lobby did: the chat takes the focus while nothing else has it, where there's a keyboard
 		// (no virtual keyboard comes up for touch or a gamepad), until Esc ends its typing
 		chatBox->startTyping();
+	}
+}
+
+// A note in the chat, once, when the game may wait for your connection
+void LobbyScreen::noteNetworkLink(bool youWatch)
+{
+	const bool hosting = current.mode == LobbyMode::Host;
+	if (!(hosting || (current.mode == LobbyMode::Client && !youWatch)))
+	{
+		return;
+	}
+	const WzNetworkLinkHint hint = wzNetworkLinkHint();
+	if (hint == WzNetworkLinkHint::WeakWiFi && !notedWeakWiFi)
+	{
+		notedWeakWiFi = true;
+		displayRoomNotifyMessage(hosting ? _("Your Wi-Fi signal is weak. As the host, that can make the game lag for everyone.")
+		                                 : _("Your Wi-Fi signal is weak. Other players may have to wait for you."));
+	}
+	else if (hint == WzNetworkLinkHint::Mobile && hosting && !notedMobile)
+	{
+		notedMobile = true;
+		displayRoomNotifyMessage(_("You're hosting over mobile data. Other players often can't connect to games hosted this way."));
 	}
 }
 

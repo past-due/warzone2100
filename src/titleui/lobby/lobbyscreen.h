@@ -128,6 +128,7 @@ public:
 
 private:
 	void initialize(const LobbyScreenActions &actions);
+	void noteNetworkLink(bool youWatch);
 	void apply();
 	/// The tabs and the rules cards, which differ between shapes
 	void applyShape();
@@ -186,6 +187,8 @@ private:
 	nonstd::optional<uint32_t> moving;           ///< the slot being moved (its number was clicked)
 	nonstd::optional<uint32_t> swappingSpectator;
 	nonstd::optional<bool> youWereWatching;      ///< whether you were in the spectators list at the last read
+	bool notedWeakWiFi = false;
+	bool notedMobile = false;
 
 	std::shared_ptr<MenuScreenFrame> frameRef() const { return screenFrame.lock(); }
 

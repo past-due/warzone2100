@@ -570,6 +570,38 @@ void wzAndroidNetworkGameServiceStop()
 	});
 }
 
+// MARK: - Network cost (WarzoneActivity.networkCost)
+
+int wzAndroidNetworkCost()
+{
+	return withActivity<int>(-1, [](JNIEnv *env, jobject activity, jclass cls) -> int {
+		jmethodID method = env->GetMethodID(cls, "networkCost", "()I");
+		if (method == nullptr || env->ExceptionCheck())
+		{
+			return -1;
+		}
+		return static_cast<int>(env->CallIntMethod(activity, method));
+	});
+}
+
+// MARK: - Network link (WarzoneActivity.networkLink)
+
+int wzAndroidNetworkLink(uint32_t &weakChangedMs)
+{
+	weakChangedMs = 0;
+	return withActivity<int>(-1, [&weakChangedMs](JNIEnv *env, jobject activity, jclass cls) -> int {
+		jmethodID linkMethod = env->GetMethodID(cls, "networkLink", "()I");
+		jmethodID changedMethod = env->GetMethodID(cls, "networkLinkWeakChangedMs", "()J");
+		if (linkMethod == nullptr || changedMethod == nullptr || env->ExceptionCheck())
+		{
+			return -1;
+		}
+		const jlong changed = env->CallLongMethod(activity, changedMethod);
+		weakChangedMs = static_cast<uint32_t>(std::min<jlong>(std::max<jlong>(changed, 0), UINT32_MAX));
+		return static_cast<int>(env->CallIntMethod(activity, linkMethod));
+	});
+}
+
 // MARK: - Device key (WarzoneActivity.deviceKey*, WZ2100DeviceKey.java)
 
 // (These run on worker threads, where local references aren't freed until the thread ends: each is deleted.)

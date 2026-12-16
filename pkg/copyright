@@ -406,6 +406,7 @@ Files: data/base/images/hud/icons/accuracy.svg
        data/base/images/hud/icons/connection-desync.svg
        data/base/images/hud/icons/connection-left.svg
        data/base/images/hud/icons/connection-waiting.svg
+       data/base/images/hud/icons/connection-weak-wifi.svg
        data/base/images/hud/icons/defeat.svg
        data/base/images/hud/icons/delete.svg
        data/base/images/hud/icons/delivery-point.fill.svg
@@ -801,6 +802,7 @@ Files: .ci/vcpkg/android-reproducible/reproducible.cmake
        src/multilobbyactions.*
        src/multilobbyrules.*
        src/nethelpers.*
+       src/networklink.*
        src/object_lists_types.h
        src/objectives.*
        src/ordersource.*

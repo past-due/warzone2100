@@ -98,6 +98,7 @@ data/base/images/hud/icons/chevron-up.svg
 data/base/images/hud/icons/connection-desync.svg
 data/base/images/hud/icons/connection-left.svg
 data/base/images/hud/icons/connection-waiting.svg
+data/base/images/hud/icons/connection-weak-wifi.svg
 data/base/images/hud/icons/defeat.svg
 data/base/images/hud/icons/delete.svg
 data/base/images/hud/icons/delivery-point.fill.svg

@@ -30,9 +30,13 @@ package net.wz2100.warzone2100;
 import android.annotation.TargetApi;
 import android.content.Context;
 import android.graphics.Rect;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
@@ -80,6 +84,7 @@ public class WarzoneActivity extends SDLActivity {
 	protected void onCreate(Bundle savedInstanceState) {
 		super.onCreate(savedInstanceState);
 		updateGameBack();
+		watchNetworkLink();
 	}
 
 	/** See WZ2100ExitInfo.take(). Called from the native side, on the game's thread. */
@@ -172,6 +177,11 @@ public class WarzoneActivity extends SDLActivity {
 	@Override
 	protected void onDestroy() {
 		destroying = true;
+		if (networkLinkCallback != null) {
+			ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+			manager.unregisterNetworkCallback(networkLinkCallback);
+			networkLinkCallback = null;
+		}
 		super.onDestroy();
 	}
 
@@ -266,6 +276,100 @@ public class WarzoneActivity extends SDLActivity {
 
 	public void networkGameServiceStop() {
 		WZ2100NetworkGameService.stop();
+	}
+
+	// Whether the active network is metered (a mobile connection, a data limit, or roaming): 1 if it is, 0 if not,
+	// -1 if Android can't tell or there's no connection. Called from the native side (wzandroid.cpp).
+	public int networkCost() {
+		ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+		Network network = (manager != null) ? manager.getActiveNetwork() : null;
+		NetworkCapabilities capabilities = (network != null) ? manager.getNetworkCapabilities(network) : null;
+		if (capabilities == null) {
+			return -1;
+		}
+		boolean unmetered = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+			|| (Build.VERSION.SDK_INT >= 30 && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_TEMPORARILY_NOT_METERED));
+		boolean roaming = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING);
+		return (unmetered && !roaming) ? 0 : 1;
+	}
+
+	// The default network, as networkLink() returns it, and when it last became or stopped being weak Wi-Fi
+	// (SystemClock.elapsedRealtime). Written on the connectivity callback's thread.
+	private static volatile int networkLink = -1;
+	private static volatile long networkLinkWeakChangedAt = 0;
+	private ConnectivityManager.NetworkCallback networkLinkCallback = null;
+
+	private void watchNetworkLink() {
+		ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+		if (manager == null) {
+			return;
+		}
+		final WifiManager wifiManager = getApplicationContext().getSystemService(WifiManager.class);
+		networkLinkCallback = new ConnectivityManager.NetworkCallback() {
+			@Override
+			public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
+				setNetworkLink(networkLink(capabilities, wifiManager));
+			}
+
+			@Override
+			public void onLost(Network network) {
+				setNetworkLink(0);
+			}
+		};
+		try {
+			manager.registerDefaultNetworkCallback(networkLinkCallback);
+		} catch (RuntimeException e) {
+			Log.w("WZ2100", "Can't watch the network", e);
+			networkLinkCallback = null;
+		}
+	}
+
+	private static void setNetworkLink(int link) {
+		if (link % 2 != Math.max(networkLink, 0) % 2) {
+			networkLinkWeakChangedAt = SystemClock.elapsedRealtime();
+		}
+		networkLink = link;
+	}
+
+	private static int networkLink(NetworkCapabilities capabilities, WifiManager wifiManager) {
+		int kind = 4;
+		if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+			kind = 1;
+		} else if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+			kind = 2;
+		} else if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+			kind = 3;
+		}
+		int level = -1;
+		int rssi = capabilities.getSignalStrength();
+		if (kind == 1 && rssi != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED) {
+			if (Build.VERSION.SDK_INT >= 30 && wifiManager != null) {
+				final int most = Math.max(wifiManager.getMaxSignalLevel(), 1);
+				level = Math.round(wifiManager.calculateSignalLevel(rssi) * 4f / most);
+			} else {
+				level = WifiManager.calculateSignalLevel(rssi, 5);
+			}
+		}
+		// (0 or 1 of Android's 4 bars)
+		final boolean weak = level >= 0 && level <= 1;
+		return kind * 2 + (weak ? 1 : 0);
+	}
+
+	/**
+	 * The default network: -1 if not known yet, else its kind * 2, plus 1 if it's Wi-Fi with a weak signal. Kinds: 0
+	 * none, 1 Wi-Fi, 2 mobile, 3 Ethernet, 4 other. Called from the native side (wzAndroidNetworkLink), on the game's
+	 * thread.
+	 */
+	public int networkLink() {
+		return networkLink;
+	}
+
+	/**
+	 * Milliseconds since the default network became or stopped being weak Wi-Fi. Called from the native side
+	 * (wzAndroidNetworkLink), on the game's thread.
+	 */
+	public long networkLinkWeakChangedMs() {
+		return SystemClock.elapsedRealtime() - networkLinkWeakChangedAt;
 	}
 
 	// The device key for device attestation (see WZ2100DeviceKey). Called from the native side (wzandroid.cpp), on a

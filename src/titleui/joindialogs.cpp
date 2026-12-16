@@ -957,6 +957,37 @@ std::shared_ptr<W_SCREEN> showJoinNotice(const JoinDialogGame &game, JoinNoticeK
 	});
 }
 
+std::shared_ptr<W_SCREEN> showWeakSignalJoinPrompt(const JoinDialogGame &game, const JoinRetry &join)
+{
+	return showPanelScreen(game, [&game, &join](const std::function<void ()> &onClose) {
+		auto joinAs = [onClose, join](bool spectator) {
+			return later([onClose, join, spectator]() {
+				onClose();
+				join(spectator);
+			});
+		};
+		auto view = messageView("weak-signal", WzString::fromUtf8(_("Weak Wi-Fi signal")), WzString::fromUtf8(_("Your connection")),
+			WzString::fromUtf8(_("Other players may have to wait for you")),
+			game.spectatorSeats ? WzString::fromUtf8(_("The game doesn't wait for spectators.")) : WzString(), onClose);
+		view.buttons = {closeButton(WzString::fromUtf8(_("Cancel")), onClose)};
+		JoinDialogButton anyway;
+		anyway.label = WzString::fromUtf8(_("Join anyway"));
+		anyway.primary = !game.spectatorSeats;
+		anyway.action = joinAs(false);
+		view.buttons.push_back(anyway);
+		if (game.spectatorSeats)
+		{
+			JoinDialogButton spectate;
+			spectate.label = WzString::fromUtf8(_("Spectate"));
+			spectate.icon = MenuIcon::Eye;
+			spectate.primary = true;
+			spectate.action = joinAs(true);
+			view.buttons.push_back(spectate);
+		}
+		return view;
+	});
+}
+
 std::vector<JoinDialogPart> describeJoinDialog()
 {
 	auto panel = openPanel.lock();
