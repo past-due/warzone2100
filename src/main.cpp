@@ -131,6 +131,7 @@
 #include "app_lifecycle.h"
 #include "deviceattestation.h"
 #include "onlinefeatures.h"
+#include "updatemanager_android.h"
 #include "random.h"
 #include "gamestate_harness.h"
 #include "urlhelpers.h"
@@ -1544,6 +1545,9 @@ void mainLoop()
 	frameUpdate(); // General housekeeping
 	downloadsUpdate();
 	campaignVideosUpdate();
+#if defined(__ANDROID__)
+	androidUpdaterUpdate();
+#endif
 
 	ScreenFrameScope frameScope;
 	pie_ScreenFrameRenderBegin();

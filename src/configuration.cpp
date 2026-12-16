@@ -44,6 +44,7 @@
 #include "multiint.h"
 #include "profiles.h"
 #include "onlinefeatures.h"
+#include "updatemanager_android.h"
 #include "multiplay.h"
 #include "multistat.h"
 #include "radar.h"
@@ -570,6 +571,9 @@ bool loadConfig()
 		onlineFeatures.defaultOn = iniGetBool("onlineFeaturesDefault", true).value();
 		onlineFeatures.noticeShown = iniGetBool("onlineFeaturesNoticeShown", false).value();
 		onlineFeaturesSetConfig(onlineFeatures);
+		AndroidUpdaterConfig updater;
+		updater.installing = iniGetString("androidUpdateInstalling", "").value();
+		androidUpdaterSetConfig(updater);
 	}
 #endif
 
@@ -1329,6 +1333,8 @@ bool saveConfig()
 		iniSetString("onlineFeaturesDefaultFor", onlineFeatures.defaultFor);
 		iniSetBool("onlineFeaturesDefault", onlineFeatures.defaultOn);
 		iniSetBool("onlineFeaturesNoticeShown", onlineFeatures.noticeShown);
+		const AndroidUpdaterConfig updater = androidUpdaterConfig();
+		iniSetString("androidUpdateInstalling", updater.installing);
 	}
 #endif
 	iniSetInteger("colourMP", war_getMPcolour());

@@ -94,6 +94,8 @@ file(GLOB SRC "*.cpp" "3rdparty/*.cpp" "buildprovenance/*.cpp" "downloads/*.cpp"
 set(_additionalSourceFiles)
 if(CMAKE_SYSTEM_NAME MATCHES "Windows")
 	set(_additionalSourceFiles "${CMAKE_CURRENT_BINARY_DIR}/warzone2100.rc")
+elseif(CMAKE_SYSTEM_NAME MATCHES "Android")
+	set(_additionalSourceFiles "${PROJECT_SOURCE_DIR}/platforms/android/src/androidupdate.h" "${PROJECT_SOURCE_DIR}/platforms/android/src/androidupdate.cpp")
 endif()
 
 if(CMAKE_SYSTEM_NAME MATCHES "Android")

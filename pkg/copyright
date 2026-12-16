@@ -689,6 +689,7 @@ Files: .ci/githubactions/android_check_signed_apk.py
        platforms/android/app/src/main/java/net/wz2100/warzone2100/WZ2100IncomingReplay.java
        platforms/android/app/src/main/java/net/wz2100/warzone2100/WZ2100NetworkGameService.java
        platforms/android/app/src/main/java/net/wz2100/warzone2100/WZ2100Surface.java
+       platforms/android/app/src/main/java/net/wz2100/warzone2100/WZ2100Updater.java
        platforms/android/app/src/main/java/net/wz2100/warzone2100/WarzoneActivity.java
        platforms/android/app/src/test/java/net/wz2100/warzone2100/WZ2100DocumentPathsTest.java
        platforms/android/build.gradle.kts
@@ -696,6 +697,7 @@ Files: .ci/githubactions/android_check_signed_apk.py
        platforms/android/gradle.properties
        platforms/android/settings.gradle.kts
        platforms/android/signing/make_mldsa_key.py
+       platforms/android/src/androidupdate.*
        platforms/android/tools/device_checks.sh
        src/app_lifecycle.*
        src/bloom_pass.*
@@ -866,6 +868,7 @@ Files: .ci/githubactions/android_check_signed_apk.py
        src/titleui/widgets/optionspickers.*
        src/tonemap_pass.*
        src/uiobjectrefs.*
+       src/updatemanager_android.*
        src/urlhelpers.cpp
        src/urlrequest.*
        src/urlrequest_emscripten.cpp
@@ -879,6 +882,7 @@ Files: .ci/githubactions/android_check_signed_apk.py
        src/wzjsonhelpers.*
        src/wzphysfszipioprovider.*
        src/wzpropertyproviders.*
+       tests/androidupdate_test.cpp
        tests/apkinfo_test.cpp
        tests/chip_motion_test.cpp
        tests/console_test.cpp

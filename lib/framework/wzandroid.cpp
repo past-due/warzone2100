@@ -51,6 +51,7 @@
 #include <cstdarg>
 #include <cinttypes>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <string>
@@ -818,6 +819,8 @@ int wzAndroidImeInsetBottom()
 	});
 }
 
+// MARK: - Updater (WarzoneActivity.updater*, WZ2100Updater.java)
+
 static std::string stringFromJava(JNIEnv *env, jstring string)
 {
 	std::string result;
@@ -832,6 +835,131 @@ static std::string stringFromJava(JNIEnv *env, jstring string)
 		env->ReleaseStringUTFChars(string, chars);
 	}
 	return result;
+}
+
+bool wzAndroidUpdaterCanInstall()
+{
+	return withActivity<bool>(false, [](JNIEnv *env, jobject activity, jclass cls) -> bool {
+		jmethodID method = env->GetMethodID(cls, "updaterCanInstall", "()Z");
+		return method != nullptr && !env->ExceptionCheck() && env->CallBooleanMethod(activity, method) == JNI_TRUE;
+	});
+}
+
+bool wzAndroidUpdaterOpenPermissionSettings()
+{
+	return withActivity<bool>(false, [](JNIEnv *env, jobject activity, jclass cls) -> bool {
+		jmethodID method = env->GetMethodID(cls, "updaterOpenPermissionSettings", "()Z");
+		return method != nullptr && !env->ExceptionCheck() && env->CallBooleanMethod(activity, method) == JNI_TRUE;
+	});
+}
+
+int wzAndroidUpdaterPermissionResult()
+{
+	return withActivity<int>(-1, [](JNIEnv *env, jobject activity, jclass cls) -> int {
+		jmethodID method = env->GetMethodID(cls, "updaterPermissionResult", "()I");
+		if (method == nullptr || env->ExceptionCheck())
+		{
+			return -1;
+		}
+		return static_cast<int>(env->CallIntMethod(activity, method));
+	});
+}
+
+nonstd::optional<WzAndroidApkArchiveInfo> wzAndroidUpdaterArchiveInfo(const std::string &path)
+{
+	typedef nonstd::optional<WzAndroidApkArchiveInfo> Result;
+	return withActivity<Result>(nonstd::nullopt, [&](JNIEnv *env, jobject activity, jclass cls) -> Result {
+		jmethodID method = env->GetMethodID(cls, "updaterArchiveInfo", "(Ljava/lang/String;)[Ljava/lang/String;");
+		if (method == nullptr || env->ExceptionCheck())
+		{
+			return nonstd::nullopt;
+		}
+		jstring jPath = env->NewStringUTF(path.c_str());
+		auto fields = static_cast<jobjectArray>(env->CallObjectMethod(activity, method, jPath));
+		env->DeleteLocalRef(jPath);
+		if (fields == nullptr || env->ExceptionCheck() || env->GetArrayLength(fields) != 3)
+		{
+			if (fields != nullptr)
+			{
+				env->DeleteLocalRef(fields);
+			}
+			return nonstd::nullopt;
+		}
+		std::string values[3];
+		for (jsize i = 0; i < 3; ++i)
+		{
+			auto field = static_cast<jstring>(env->GetObjectArrayElement(fields, i));
+			values[i] = stringFromJava(env, field);
+			if (field != nullptr)
+			{
+				env->DeleteLocalRef(field);
+			}
+		}
+		env->DeleteLocalRef(fields);
+		WzAndroidApkArchiveInfo info;
+		info.packageName = values[0];
+		info.versionCode = std::strtoll(values[1].c_str(), nullptr, 10);
+		info.versionName = values[2];
+		return info;
+	});
+}
+
+bool wzAndroidUpdaterInstall(const std::string &path, uint64_t size)
+{
+	return withActivity<bool>(false, [&](JNIEnv *env, jobject activity, jclass cls) -> bool {
+		jmethodID method = env->GetMethodID(cls, "updaterInstall", "(Ljava/lang/String;J)Z");
+		if (method == nullptr || env->ExceptionCheck())
+		{
+			return false;
+		}
+		jstring jPath = env->NewStringUTF(path.c_str());
+		bool started = env->CallBooleanMethod(activity, method, jPath, static_cast<jlong>(size)) == JNI_TRUE;
+		env->DeleteLocalRef(jPath);
+		return started;
+	});
+}
+
+WzAndroidInstallState wzAndroidUpdaterInstallState()
+{
+	return withActivity<WzAndroidInstallState>(WzAndroidInstallState::Idle, [](JNIEnv *env, jobject activity, jclass cls) -> WzAndroidInstallState {
+		jmethodID method = env->GetMethodID(cls, "updaterInstallState", "()I");
+		if (method == nullptr || env->ExceptionCheck())
+		{
+			return WzAndroidInstallState::Idle;
+		}
+		// (WZ2100Updater.STATE_*)
+		switch (env->CallIntMethod(activity, method))
+		{
+			case 1: return WzAndroidInstallState::Running;
+			case 2: return WzAndroidInstallState::WaitingForUser;
+			case 3: return WzAndroidInstallState::Done;
+			default: return WzAndroidInstallState::Idle;
+		}
+	});
+}
+
+int wzAndroidUpdaterTakeInstallStatus(std::string &message)
+{
+	return withActivity<int>(1, [&](JNIEnv *env, jobject activity, jclass cls) -> int {
+		jmethodID messageMethod = env->GetMethodID(cls, "updaterInstallStatusMessage", "()Ljava/lang/String;");
+		jmethodID statusMethod = (messageMethod != nullptr && !env->ExceptionCheck()) ? env->GetMethodID(cls, "updaterTakeInstallStatus", "()I") : nullptr;
+		if (statusMethod == nullptr || env->ExceptionCheck())
+		{
+			return 1; // (PackageInstaller.STATUS_FAILURE)
+		}
+		auto jMessage = static_cast<jstring>(env->CallObjectMethod(activity, messageMethod));
+		if (env->ExceptionCheck())
+		{
+			env->ExceptionClear();
+			jMessage = nullptr;
+		}
+		message = stringFromJava(env, jMessage);
+		if (jMessage != nullptr)
+		{
+			env->DeleteLocalRef(jMessage);
+		}
+		return static_cast<int>(env->CallIntMethod(activity, statusMethod));
+	});
 }
 
 // MARK: - Notifications

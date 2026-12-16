@@ -186,6 +186,34 @@ enum class WzAndroidHaptic
 };
 void wzAndroidHapticFeedback(WzAndroidHaptic kind);
 
+// Installing the game's own updates (WZ2100Updater.java). Main thread.
+// Whether the user allows the game to install apps ("Install unknown apps")
+bool wzAndroidUpdaterCanInstall();
+// Opens that setting for the game. False if it couldn't be opened.
+bool wzAndroidUpdaterOpenPermissionSettings();
+// After wzAndroidUpdaterOpenPermissionSettings(): 1 allowed, 0 the user came back to the game without allowing it, -1 not yet
+int wzAndroidUpdaterPermissionResult();
+// What an APK file is (from its manifest), or nullopt if it can't be read
+struct WzAndroidApkArchiveInfo
+{
+	std::string packageName;
+	int64_t versionCode = 0;
+	std::string versionName;
+};
+nonstd::optional<WzAndroidApkArchiveInfo> wzAndroidUpdaterArchiveInfo(const std::string &path);
+// Starts installing the APK at `path` (on a thread of its own). On success Android ends the game's process.
+bool wzAndroidUpdaterInstall(const std::string &path, uint64_t size);
+enum class WzAndroidInstallState
+{
+	Idle,
+	Running,        ///< copying the APK, or Android is installing it
+	WaitingForUser, ///< Android's confirmation is shown
+	Done,           ///< finished (wzAndroidUpdaterTakeInstallStatus)
+};
+WzAndroidInstallState wzAndroidUpdaterInstallState();
+// Once Done: PackageInstaller's status (PackageInstaller.STATUS_*) and its message. The state goes back to Idle.
+int wzAndroidUpdaterTakeInstallStatus(std::string &message);
+
 // The on-screen keyboard's height in pixels (WarzoneActivity.imeInsetBottom): 0 while hidden,
 // -1 if Android can't tell (Android 10)
 int wzAndroidImeInsetBottom();

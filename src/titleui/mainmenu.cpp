@@ -54,6 +54,7 @@
 #include "../mobile_notices.h"
 #if defined(__ANDROID__)
 #include "../onlinefeatures.h"
+#include "../updatemanager_android.h"
 #endif
 #include "../modding.h"
 #include "../seqdisp.h"
@@ -688,7 +689,11 @@ public:
 	/// Shows the update chip once the version check says there is a newer version
 	void refreshUpdate()
 	{
-		const bool available = getVersionCheckNewVersionAvailable().value_or(false);
+		bool available = getVersionCheckNewVersionAvailable().value_or(false);
+#if defined(__ANDROID__)
+		// (the update chip under the card shows it, where the game updates itself)
+		available = available && androidUpdaterStatus().kind == AndroidUpdaterStatus::Kind::None;
+#endif
 		if (available == showsUpdate)
 		{
 			return;
@@ -922,6 +927,126 @@ private:
 	MenuText text{MenuFont::Small};
 };
 
+#if defined(__ANDROID__)
+/// Under the info card while the game can update itself: the update, its download, or the downloaded update ready to
+/// install. A click opens it (androidUpdaterStart)
+class MainMenuUpdateChip : public MenuControl
+{
+public:
+	MainMenuUpdateChip()
+	{
+		setOnClick([](MenuControl &) {
+			schedule([]() { androidUpdaterStart(); });
+		});
+	}
+
+	/// Reads the updater's state again. True if the chip appeared, went, or changed size.
+	bool refresh()
+	{
+		const AndroidUpdaterStatus next = androidUpdaterStatus();
+		std::string titleText;
+		std::string detailText;
+		switch (next.kind)
+		{
+			case AndroidUpdaterStatus::Kind::Available:
+				titleText = _("Update available");
+				detailText = astringf("Warzone 2100 %s", next.version.c_str());
+				break;
+			case AndroidUpdaterStatus::Kind::Downloading:
+			{
+				// TRANSLATORS: %s: the version (ex. "4.7.0")
+				titleText = astringf(_("Downloading %s"), next.version.c_str());
+				const unsigned percent = (next.bytesTotal > 0) ? static_cast<unsigned>(std::min<uint64_t>(100, next.bytesDone * 100 / next.bytesTotal)) : 0;
+				// TRANSLATORS: %1$u: the percentage done, %2$s and %3$s: sizes (ex. "38% · 164 MB of 432 MB")
+				detailText = (next.waiting) ? std::string(_("Waiting for a connection")) : astringf(_("%1$u%% · %2$s of %3$s"), percent, formatDownloadSize(next.bytesDone).c_str(), formatDownloadSize(next.bytesTotal).c_str());
+				break;
+			}
+			case AndroidUpdaterStatus::Kind::Ready:
+				titleText = _("Ready to update");
+				detailText = astringf("Warzone 2100 %s", next.version.c_str());
+				break;
+			case AndroidUpdaterStatus::Kind::None:
+				break;
+		}
+		const bool kindChanged = next.kind != status.kind;
+		status = next;
+		title.setText(WzString::fromUtf8(titleText));
+		detail.setText(WzString::fromUtf8(detailText));
+		const int width = contentSize().width();
+		const bool resized = width != laidOutWidth;
+		laidOutWidth = width;
+		return kindChanged || resized;
+	}
+
+	bool active() const { return status.kind != AndroidUpdaterStatus::Kind::None; }
+
+	WzSize contentSize()
+	{
+		MenuSkin &skin = currentMenuSkin();
+		const auto px = [&skin](float value) { return static_cast<int>(std::lround(value * skin.metrics().scale / 0.625f)); };
+		const int textW = std::max(title.naturalWidth(skin), detail.naturalWidth(skin));
+		const bool chevron = status.kind != AndroidUpdaterStatus::Kind::Downloading;
+		const int w = px(7) + px(14) + px(6) + textW + (chevron ? px(6) + px(6) : 0) + px(8);
+		const int h = px(6) + title.lineSize(skin) + px(1) + detail.lineSize(skin) + (bar() ? px(6) : 0) + px(6);
+		return WzSize(w, h);
+	}
+
+	void display(int xOffset, int yOffset) override
+	{
+		MenuSkin &skin = currentMenuSkin();
+		const MenuColors &c = skin.colors();
+		const auto px = [&skin](float value) { return static_cast<int>(std::lround(value * skin.metrics().scale / 0.625f)); };
+		const WzRect rect(xOffset + x(), yOffset + y(), width(), height());
+		// The menus' chosen look (lit), in the good color once it's ready to install
+		const bool ready = status.kind == AndroidUpdaterStatus::Kind::Ready;
+		const PIELIGHT tone = ready ? c.good : c.accent;
+		PIELIGHT fill = ready ? menuWithAlpha(menuMixColors(c.panelSolid, c.good, 0.16f), 240) : c.lit;
+		if (hover || pressed)
+		{
+			fill = menuMixColors(fill, tone, 0.1f);
+		}
+		const PIELIGHT border = ready ? menuMixColors(pal_RGBA(0, 0, 0, 255), c.good, 0.85f) : c.litBorder;
+		skin.drawCard(rect, fill, border);
+		const int titleH = title.lineSize(skin);
+		const int detailH = detail.lineSize(skin);
+		const int iconSide = px(14);
+		const int textX = rect.x() + px(7) + iconSide + px(6);
+		const int top = rect.y() + px(6);
+		skin.drawIcon(ready ? MenuIcon::Refresh : MenuIcon::Download, WzRect(rect.x() + px(7), top + (titleH + px(1) + detailH - iconSide) / 2, iconSide, iconSide), tone);
+		const int textW = std::max(title.naturalWidth(skin), detail.naturalWidth(skin));
+		title.drawLeft(skin, WzRect(textX, top, textW, titleH), ready ? menuMixColors(c.good, c.text, 0.35f) : c.accentText);
+		detail.drawLeft(skin, WzRect(textX, top + titleH + px(1), textW, detailH), c.label);
+		if (bar())
+		{
+			const int barY = top + titleH + px(1) + detailH + px(3);
+			const int barH = std::max(2, px(2.5f));
+			pie_BoxFill(textX, barY, textX + textW, barY + barH, c.wellSolid);
+			const int done = (status.bytesTotal > 0) ? static_cast<int>(static_cast<uint64_t>(textW) * std::min(status.bytesDone, status.bytesTotal) / status.bytesTotal) : 0;
+			if (done > 0)
+			{
+				pie_BoxFill(textX, barY, textX + done, barY + barH, c.accent);
+			}
+		}
+		else
+		{
+			const int chevron = px(6);
+			skin.drawIcon(MenuIcon::ChevronRight, WzRect(rect.right() - px(8) - chevron, rect.y() + (rect.height() - chevron) / 2, chevron, chevron), tone);
+		}
+		drawFocus(rect);
+	}
+
+	MenuShapeKind focusShape() const override { return MenuShapeKind::Card; }
+
+private:
+	bool bar() const { return status.kind == AndroidUpdaterStatus::Kind::Downloading; }
+
+	AndroidUpdaterStatus status;
+	MenuText title{MenuFont::SmallBold};
+	MenuText detail{MenuFont::Small};
+	int laidOutWidth = -1;
+};
+#endif
+
 /// Above the copyright line, in a build that is an unofficial modified version: the notice that the additional terms
 /// (COPYING.SECTION7 clause 2(b)(ii)) ask for on the main menu
 class MainMenuModifiedNotice : public WIDGET
@@ -1032,6 +1157,10 @@ private:
 	bool videosChanged = false;                                  ///< the download or the installed videos changed
 	std::vector<std::shared_ptr<MainMenuLink>> links;
 	std::shared_ptr<MainMenuInfoCard> info;
+#if defined(__ANDROID__)
+	std::shared_ptr<MainMenuUpdateChip> updateChip;
+	void placeUpdateChip();
+#endif
 	std::shared_ptr<MainMenuLegalLine> legal;
 	std::shared_ptr<MainMenuModifiedNotice> modifiedNotice;
 
@@ -1278,6 +1407,11 @@ void MainMenuForm::build()
 	info = std::make_shared<MainMenuInfoCard>();
 	info->refreshUpdate();
 	attach(info);
+#if defined(__ANDROID__)
+	updateChip = std::make_shared<MainMenuUpdateChip>();
+	updateChip->refresh();
+	attach(updateChip);
+#endif
 	legal = std::make_shared<MainMenuLegalLine>();
 	std::weak_ptr<MainMenuForm> weakSelf = std::static_pointer_cast<MainMenuForm>(shared_from_this());
 	legal->setOnClick([weakSelf](MenuControl &) {
@@ -1489,6 +1623,9 @@ void MainMenuForm::layOut()
 		info->setGeometry(safe.right() - mm.margin - iw, safe.top() + mm.margin, iw, size.height());
 		info->show(room >= size.width() / 2);
 	}
+#if defined(__ANDROID__)
+	placeUpdateChip();
+#endif
 	// The copyright line: centered on the safe area, or on the space right of the panel when that would overlap it
 	if (legal)
 	{
@@ -1737,12 +1874,39 @@ void MainMenuForm::publishHints()
 	{
 		hints.occluders.push_back(info->screenGeometry());
 	}
+#if defined(__ANDROID__)
+	if (updateChip && updateChip->visible())
+	{
+		hints.occluders.push_back(updateChip->screenGeometry());
+	}
+#endif
 	if (modifiedNotice)
 	{
 		hints.occluders.push_back(modifiedNotice->screenGeometry());
 	}
 	menuScene_SetLayoutHints(hints);
 }
+
+#if defined(__ANDROID__)
+/// Under the info card, right-aligned with it (only where the card is shown)
+void MainMenuForm::placeUpdateChip()
+{
+	if (!updateChip)
+	{
+		return;
+	}
+	if (!info || !info->visible() || !updateChip->active())
+	{
+		updateChip->hide();
+		return;
+	}
+	const MenuSkin &skin = currentMenuSkin();
+	const WzSize size = updateChip->contentSize();
+	const int gap = static_cast<int>(std::lround(6.f * skin.metrics().scale / 0.625f));
+	updateChip->setGeometry(info->x() + info->width() - size.width(), info->y() + info->height() + gap, size.width(), size.height());
+	updateChip->show();
+}
+#endif
 
 MainMenuForm::~MainMenuForm()
 {
@@ -1793,6 +1957,12 @@ void MainMenuForm::run(W_CONTEXT *)
 	{
 		updateCheckedAt = wzGetTicks();
 		info->refreshUpdate();
+#if defined(__ANDROID__)
+		if (updateChip && updateChip->refresh())
+		{
+			placeUpdateChip();
+		}
+#endif
 	}
 	if (videosButton && updateVideosButton())
 	{
@@ -1858,6 +2028,12 @@ std::vector<MainMenuPart> MainMenuForm::describe() const
 		add(std::string("link:") + std::to_string(i), links[i]->screenGeometry(), links[i]->visible(), false, 0, std::string());
 	}
 	add("info", info->screenGeometry(), info->visible(), false, 0, std::string());
+#if defined(__ANDROID__)
+	if (updateChip)
+	{
+		add("updateChip", updateChip->screenGeometry(), updateChip->visible(), false, 0, std::string());
+	}
+#endif
 	add("legal", legal->screenGeometry(), legal->visible(), false, 0, std::string());
 	if (modifiedNotice)
 	{

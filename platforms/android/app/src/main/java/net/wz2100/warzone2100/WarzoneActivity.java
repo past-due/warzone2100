@@ -192,12 +192,14 @@ public class WarzoneActivity extends SDLActivity {
 	protected void onStart() {
 		stopped = false;
 		super.onStart();
+		WZ2100Updater.onActivityStart();
 	}
 
 	@Override
 	protected void onStop() {
 		super.onStop();
 		stopped = true;
+		WZ2100Updater.onActivityStop();
 	}
 
 	@Override
@@ -429,6 +431,40 @@ public class WarzoneActivity extends SDLActivity {
 
 	public String buildFingerprint() {
 		return Build.FINGERPRINT;
+	}
+
+	// The updater (see WZ2100Updater). Called from the native side (wzandroid.cpp), on the game's thread.
+
+	public boolean updaterCanInstall() {
+		return WZ2100Updater.canInstallPackages(this);
+	}
+
+	public boolean updaterOpenPermissionSettings() {
+		return WZ2100Updater.openInstallPermissionSettings(this);
+	}
+
+	public int updaterPermissionResult() {
+		return WZ2100Updater.permissionResult(this);
+	}
+
+	public String[] updaterArchiveInfo(String path) {
+		return WZ2100Updater.archiveInfo(this, path);
+	}
+
+	public boolean updaterInstall(String path, long size) {
+		return WZ2100Updater.install(this, path, size);
+	}
+
+	public int updaterInstallState() {
+		return WZ2100Updater.installState();
+	}
+
+	public int updaterTakeInstallStatus() {
+		return WZ2100Updater.takeInstallStatus();
+	}
+
+	public String updaterInstallStatusMessage() {
+		return WZ2100Updater.installStatusMessage();
 	}
 
 	/**

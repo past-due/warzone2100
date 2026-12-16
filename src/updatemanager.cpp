@@ -22,6 +22,10 @@ using json = nlohmann::json;
 
 #include "version.h"
 #include "updatemanager.h"
+#if defined(__ANDROID__)
+#include "updatemanager_android.h"
+#include "campaignvideos.h"
+#endif
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -488,12 +492,35 @@ ProcessResult WzUpdateManager::processUpdateJSONFile(const json& updateData, boo
 						updateLink = WZ_DEFAULT_UPDATE_LINK;
 					}
 					updateLink = configureLinkURL(updateLink, (*buildPropProvider.get()));
+#if defined(__ANDROID__)
+					const json releaseCopy = release;
+					const bool validData = validSignature && validExpiry;
+#endif
 					// submit notification (on main thread)
-					wzAsyncExecOnMainThread([validSignature, channelNameStr, releaseVersionStr, notificationInfo, updateLink, importantUpdate]{
+					wzAsyncExecOnMainThread([validSignature, channelNameStr, releaseVersionStr, notificationInfo, updateLink, importantUpdate
+#if defined(__ANDROID__)
+						, releaseCopy, validData
+#endif
+						]{
 						debug(LOG_INFO, "Found an available update (%s) in channel (%s)", releaseVersionStr.c_str(), channelNameStr.c_str());
 						WZ_Notification notification;
 						notification.duration = 0;
 						notification.contentTitle = _("Update Available");
+#if defined(__ANDROID__)
+						const AndroidUpdateOffer androidOffer = androidUpdateOffer(releaseCopy, releaseVersionStr, updateLink, validData);
+						if (androidOffer.kind == AndroidUpdateOffer::Kind::Store)
+						{
+							// TRANSLATORS: %1$s: the version, %2$s: the app store that installed the game (ex. F-Droid)
+							notification.contentText = astringf(_("Warzone 2100 %1$s is available. %2$s will update the game."), releaseVersionStr.c_str(), androidOffer.storeName.c_str());
+							notification.largeIcon = WZ_Notification_Image("images/warzone2100.png");
+							if (notificationInfo.is_object())
+							{
+								applyBaseNotificationInfo(notification, notificationInfo, 10);
+							}
+							addNotification(notification, WZ_Notification_Trigger::Immediate());
+							return;
+						}
+#endif
 						if (validSignature)
 						{
 							notification.contentText = astringf(_("A new build of Warzone 2100 (%s) is available!"), releaseVersionStr.c_str());
@@ -507,6 +534,22 @@ ProcessResult WzUpdateManager::processUpdateJSONFile(const json& updateData, boo
 						{
 							notification.contentText = _("A new build of Warzone 2100 is available!");
 						}
+#if defined(__ANDROID__)
+						if (!androidOffer.extraText.empty())
+						{
+							notification.contentText += "\n\n";
+							notification.contentText += androidOffer.extraText;
+						}
+						if (androidOffer.kind == AndroidUpdateOffer::Kind::Updater)
+						{
+							notification.contentText += "\n\n";
+							notification.contentText += (androidOffer.downloaded) ? _("It's downloaded and ready to install.") : astringf(_("Download size: %s"), formatDownloadSize(androidOffer.size).c_str());
+							notification.action = WZ_Notification_Action(_("Update Now"), [](const WZ_Notification&){
+								wzAsyncExecOnMainThread([]{ androidUpdaterStart(); });
+							});
+						}
+						else
+#endif
 						notification.action = WZ_Notification_Action(_("Get Update Now"), [updateLink](const WZ_Notification&){
 							// Open the updateLink url
 							wzAsyncExecOnMainThread([updateLink]{

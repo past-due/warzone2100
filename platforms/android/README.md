@@ -36,6 +36,10 @@ gameplay experience.
 - One *Online features* setting covers everything that uses the network.
 - No proprietary SDKs, such as Google Play services or ad SDKs.
 
+**Updates**
+- The game downloads and installs its own updates, and checks them first. When an app store that updates its apps
+  installed it, it leaves updates to the store.
+
 **Graphics, sound, and files**
 - High-performance 3D graphics, with advanced Vulkan support (and OpenGL ES as a fallback for older devices).
 - Sound plays through AAudio, with an optional low-latency output.

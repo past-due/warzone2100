@@ -1189,6 +1189,13 @@ if(WZ_BUILD_DEVICEATTESTATION_TEST)
 	target_link_libraries(deviceattestation_test PRIVATE framework)
 endif()
 
+option(WZ_BUILD_ANDROIDUPDATE_TEST "Build the Android update data test (tests/androidupdate_test.cpp)" OFF)
+if(WZ_BUILD_ANDROIDUPDATE_TEST)
+	add_executable(androidupdate_test "${PROJECT_SOURCE_DIR}/tests/androidupdate_test.cpp" "${PROJECT_SOURCE_DIR}/platforms/android/src/androidupdate.cpp")
+	target_include_directories(androidupdate_test PRIVATE "${PROJECT_SOURCE_DIR}")
+	target_link_libraries(androidupdate_test PRIVATE nlohmann_json)
+endif()
+
 option(WZ_BUILD_PROFILES_TEST "Build the profile file and .sta2 import test (tests/profiles_test.cpp)" OFF)
 if(WZ_BUILD_PROFILES_TEST)
 	add_executable(profiles_test "${PROJECT_SOURCE_DIR}/tests/profiles_test.cpp" "${PROJECT_SOURCE_DIR}/src/profiles.cpp")
