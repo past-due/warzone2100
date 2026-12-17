@@ -43,6 +43,7 @@
 
 #include "clparse.h"
 #include "frontend.h"
+#include "incomingreplay.h"
 #include "configuration.h"
 #include "loadsave.h"
 #include "mission.h"
@@ -386,6 +387,8 @@ TITLECODE titleLoop()
 	{
 		return RetCode; // don't flip
 	}
+
+	incomingReplayCheck();
 
 	NETflush();  // Send any pending network data.
 

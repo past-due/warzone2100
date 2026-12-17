@@ -29,6 +29,7 @@ package net.wz2100.warzone2100;
 
 import android.annotation.TargetApi;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Rect;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -85,11 +86,36 @@ public class WarzoneActivity extends SDLActivity {
 		super.onCreate(savedInstanceState);
 		updateGameBack();
 		watchNetworkLink();
+		if (savedInstanceState == null) {
+			// (restored, it's the intent that first started the activity)
+			WZ2100IncomingReplay.handle(this, getIntent());
+		}
+	}
+
+	@Override
+	protected void onNewIntent(Intent intent) {
+		super.onNewIntent(intent);
+		WZ2100IncomingReplay.handle(this, intent);
+	}
+
+	/** See WZ2100IncomingReplay.take(). Called from the native side, on the game's thread. */
+	public String takeIncomingReplay() {
+		return WZ2100IncomingReplay.take();
+	}
+
+	/** See WZ2100IncomingReplay.finish(). Called from the native side, on the game's thread. */
+	public void finishIncomingReplay() {
+		WZ2100IncomingReplay.finish(this);
 	}
 
 	/** See WZ2100ExitInfo.take(). Called from the native side, on the game's thread. */
 	public String[] takeLastExitInfo() {
 		return WZ2100ExitInfo.take(this);
+	}
+
+	/** The folder that holds an incoming replay's copy (WZ2100IncomingReplay). */
+	public String incomingReplayDir() {
+		return new java.io.File(getCacheDir(), WZ2100IncomingReplay.STAGING_DIR).getAbsolutePath();
 	}
 
 	// Where Back goes (UI thread): to the game, as a press of the Back key (which it takes as Escape), or out of the

@@ -58,6 +58,20 @@
 			<intent-filter>
 				<action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
 			</intent-filter>
+			<!-- Replays opened from other apps, by name (WZ2100IncomingReplay.java). (Before pathSuffix, Android
+				 12+, pathPattern's ".*" stops at the first ".", hence one per number of dots) -->
+			<intent-filter>
+				<action android:name="android.intent.action.VIEW" />
+				<category android:name="android.intent.category.DEFAULT" />
+				<data android:scheme="content" />
+				<data android:host="*" />
+				<data android:mimeType="*/*" />
+				<data android:pathSuffix=".wzrp" />
+				<data android:pathPattern=".*\\.wzrp" />
+				<data android:pathPattern=".*\\..*\\.wzrp" />
+				<data android:pathPattern=".*\\..*\\..*\\.wzrp" />
+				<data android:pathPattern=".*\\..*\\..*\\..*\\.wzrp" />
+			</intent-filter>
 		</activity>
 
 		<!-- Keeps a network game going in the background for a while -->

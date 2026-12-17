@@ -194,6 +194,14 @@ int wzAndroidImeInsetBottom();
 // request once the user has denied it twice.)
 void wzAndroidRequestNotificationPermission();
 
+// A replay opened from another app (WZ2100IncomingReplay.java), handed over once: its display name ("" if
+// unknown) once copied to wzAndroidIncomingReplayDir() as incoming.wzrp, or "!notReplay", "!tooLarge" or
+// "!unreadable".
+nonstd::optional<std::string> wzAndroidTakeIncomingReplay();
+std::string wzAndroidIncomingReplayDir();
+// Deletes the copy
+void wzAndroidFinishIncomingReplay();
+
 // Why the app's previous process ended (ApplicationExitInfo, Android 11+), handed over once
 struct WzAndroidExitInfo
 {

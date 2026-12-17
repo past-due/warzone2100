@@ -853,6 +853,59 @@ void wzAndroidRequestNotificationPermission()
 	}
 }
 
+// MARK: - Incoming replay (WarzoneActivity.*IncomingReplay, WZ2100IncomingReplay.java)
+
+nonstd::optional<std::string> wzAndroidTakeIncomingReplay()
+{
+	using Result = nonstd::optional<std::string>;
+	return withActivity<Result>(nonstd::nullopt, [](JNIEnv *env, jobject activity, jclass cls) -> Result {
+		jmethodID method = env->GetMethodID(cls, "takeIncomingReplay", "()Ljava/lang/String;");
+		if (method == nullptr || env->ExceptionCheck())
+		{
+			return nonstd::nullopt;
+		}
+		auto value = static_cast<jstring>(env->CallObjectMethod(activity, method));
+		if (value == nullptr || env->ExceptionCheck())
+		{
+			return nonstd::nullopt;
+		}
+		std::string result = stringFromJava(env, value);
+		env->DeleteLocalRef(value);
+		return result;
+	});
+}
+
+std::string wzAndroidIncomingReplayDir()
+{
+	return withActivity<std::string>(std::string(), [](JNIEnv *env, jobject activity, jclass cls) -> std::string {
+		jmethodID method = env->GetMethodID(cls, "incomingReplayDir", "()Ljava/lang/String;");
+		if (method == nullptr || env->ExceptionCheck())
+		{
+			return std::string();
+		}
+		auto value = static_cast<jstring>(env->CallObjectMethod(activity, method));
+		if (value == nullptr || env->ExceptionCheck())
+		{
+			return std::string();
+		}
+		std::string result = stringFromJava(env, value);
+		env->DeleteLocalRef(value);
+		return result;
+	});
+}
+
+void wzAndroidFinishIncomingReplay()
+{
+	withActivity<bool>(false, [](JNIEnv *env, jobject activity, jclass cls) -> bool {
+		jmethodID method = env->GetMethodID(cls, "finishIncomingReplay", "()V");
+		if (method != nullptr && !env->ExceptionCheck())
+		{
+			env->CallVoidMethod(activity, method);
+		}
+		return true;
+	});
+}
+
 // MARK: - Last run's end (WarzoneActivity.takeLastExitInfo, WZ2100ExitInfo.java)
 
 nonstd::optional<WzAndroidExitInfo> wzAndroidTakeLastExitInfo()
