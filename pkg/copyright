@@ -692,6 +692,7 @@ Files: .ci/vcpkg/android-reproducible/reproducible.cmake
        platforms/android/cmake/StageAndroidAssets.cmake
        platforms/android/gradle.properties
        platforms/android/settings.gradle.kts
+       platforms/android/tools/device_checks.sh
        src/app_lifecycle.*
        src/bloom_pass.*
        src/buildprovenance/*
