@@ -65,6 +65,9 @@ enum class CrashReportUploads
 void crashHandlingProviderSetReportUploads(CrashReportUploads uploads);
 CrashReportUploads crashHandlingProviderGetReportUploads();
 
+/// Whether a crash-handling provider is running, so crash reports can be sent
+bool crashHandlingProviderEnabled();
+
 /// The number of crash reports from the previous run that are waiting to be sent
 size_t crashHandlingProviderPendingCrashReports();
 /// Deletes the crash reports that are waiting

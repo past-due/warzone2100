@@ -2220,7 +2220,13 @@ int realmain(int argc, char *argv[])
 	bool bCrashHandlingProvider = useCrashHandlingProvider(utfargc, utfargv, debugCrashHandler);
 	if (bCrashHandlingProvider)
 	{
-		bCrashHandlingProvider = initCrashHandlingProvider(getWzPlatformPrefDir(), getDefaultLogFilePath(PHYSFS_getDirSeparator()), debugCrashHandler);
+#if defined(__ANDROID__)
+		// Nothing is sent until consent is given
+		const CrashReportConsent crashReportConsent = CrashReportConsent::Required;
+#else
+		const CrashReportConsent crashReportConsent = CrashReportConsent::NotRequired;
+#endif
+		bCrashHandlingProvider = initCrashHandlingProvider(getWzPlatformPrefDir(), getDefaultLogFilePath(PHYSFS_getDirSeparator()), debugCrashHandler, crashReportConsent);
 		if (!bCrashHandlingProvider)
 		{
 			debug(LOG_WZ, "Failed to init crash handling provider");

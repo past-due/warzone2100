@@ -35,6 +35,9 @@
 #include "lib/framework/wzstring.h"
 #include "lib/framework/physfs_ext.h"
 #include "lib/framework/string_ext.h"
+#if defined(__ANDROID__)
+#include "lib/framework/wzandroid.h"
+#endif
 
 #include "version.h"
 #include "urlhelpers.h"
@@ -166,6 +169,13 @@ static bool initCrashHandlingProvider_Sentry(const std::string& platformPrefDir_
 	sentry_options_set_database_pathw(options, wUtf16Path.data());
 #else
 	sentry_options_set_database_path(options, crashDbPath.c_str());
+#endif
+#if defined(__ANDROID__)
+	// OpenSSL has no default CA store on Android
+	if (const char *caBundle = wzAndroidSystemCABundleFile())
+	{
+		sentry_options_set_ca_certs(options, caBundle);
+	}
 #endif
 
 	// Set the path to the crashpad handler
@@ -751,6 +761,15 @@ void crashHandlingProviderSetReportUploads(CrashReportUploads uploads)
 CrashReportUploads crashHandlingProviderGetReportUploads()
 {
 	return reportUploads;
+}
+
+bool crashHandlingProviderEnabled()
+{
+#if defined(WZ_CRASHHANDLING_PROVIDER_SENTRY)
+	return enabledSentryProvider;
+#else
+	return false;
+#endif
 }
 
 size_t crashHandlingProviderPendingCrashReports()

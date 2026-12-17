@@ -223,6 +223,8 @@ val wzApplicationId = resolveApplicationId()
 // NOTE: A rebuild that must match a release byte for byte relies on these defaults.
 val wzDistributor: String = wzProp("wz.distributor", if (wzOfficialBuild) "wz2100.net" else "UNKNOWN")!!
 val wzBuildManifestPublisher: String? = wzProp("wz.buildManifestPublisher", if (wzOfficialBuild) "wz2100-project" else null)
+// Crash reporting (Sentry), in official builds as on desktop. Only official builds have the project's DSN.
+val wzSentry: Boolean = wzProp("wz.sentry", wzOfficialBuild.toString())!!.toBoolean()
 
 // MARK: Build channel
 //
@@ -669,11 +671,20 @@ val nativeInstallTasks = wzAbis.map { abi ->
 				"-DANDROID_PLATFORM=android-$wzMinSdk",
 				"-DANDROID_STL=c++_static",
 				"-DWZ_DISTRIBUTOR=$wzDistributor",
+				"-DWZ_PROJECT_BUILD=${if (wzOfficialBuild) "ON" else "OFF"}",
+				"-DWZ_BUILD_SENTRY=${if (wzSentry) "ON" else "OFF"}",
 				// No git clones at configure time: every dependency comes through vcpkg (ex. vulkan-headers)
 				"-DWZ_DISABLE_FETCHCONTENT_GIT_CLONE=ON",
 				// The prebuilt data packages, already downloaded and checked by fetchPrebuiltPackages
 				"-DWZ_DOWNLOAD_PREBUILT_PACKAGES_ASSET_DIR=${wzPrebuiltPackagesDir.absolutePath}",
 			)
+			if (wzSentry) {
+				// (sentry-native's default transport on Android is none)
+				args += "-DSENTRY_TRANSPORT=curl"
+				// The sentry-native source, already downloaded (ex. to build offline): checked against its pinned
+				// SHA-512 (.sentrynative), as when CMake downloads it
+				wzProp("wz.sentryArchive")?.let { args += "-DWZ_SENTRY_PREDOWNLOADED_SENTRY_ARCHIVE=${File(it).absolutePath}" }
+			}
 			// The Vulkan shaders are compiled with the glslc and spirv-opt that vcpkg builds for the host
 			// (host dependencies in vcpkg.json), so every build compiles the same shaders. -Pwz.glslc uses
 			// another glslc. Otherwise, any earlier choice cached by CMake is dropped, so it finds vcpkg's.

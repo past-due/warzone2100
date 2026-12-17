@@ -67,7 +67,8 @@ bool onlineFeaturesDefaultOn();
 void onlineFeaturesWhenEnabled(const std::function<void ()> &then);
 /// Runs `then` now if online features are on, or else asks to turn them on, and runs it if the player does
 void onlineFeaturesRequireThen(const std::function<void ()> &then);
-/// At the main menu, once: offers to turn them on when they're off
+/// At the main menu, when they're off: after a crash, a notification offering to turn them on to send the crash
+/// report. Otherwise, once, the prompt.
 void showOnlineFeaturesNotice();
 
 #endif

@@ -31,17 +31,21 @@
 
 #include "lib/framework/frame.h"
 #include "lib/framework/wzandroid.h"
+#include "lib/framework/wzapp.h"
 
 #include "campaignvideos.h"
 #include "configuration.h"
+#include "notifications.h"
 #include "titleui/menu/menudialog.h"
 #include "urlhelpers.h"
+#include "wzcrashhandlingproviders.h"
 
 #include <atomic>
 #include <vector>
 
 // The privacy policy the prompt links to
 static const char *ONLINE_FEATURES_PRIVACY_POLICY_URL = "https://wz2100.net/privacypolicy/";
+static const char *CRASH_REPORT_TAG = "crashReport";
 
 // (Read from other threads: changed only on the main thread)
 static std::atomic<OnlineFeaturesSetting> setting{OnlineFeaturesSetting::Default};
@@ -85,6 +89,23 @@ static bool installedByFDroid(const std::string &installingPackage)
 	return installingPackage.rfind("org.fdroid.", 0) == 0;
 }
 
+// Crash reports and sessions are sent only while online features are on. When consent was given and they're off,
+// the install ID that sessions carry is deleted too, so a later opt-in can't be linked to the earlier one.
+static void applyCrashReportConsent()
+{
+	if (onlineFeaturesEnabled())
+	{
+		crashHandlingProviderSetReportUploads(CrashReportUploads::Automatic);
+		return;
+	}
+	const bool consentGiven = crashHandlingProviderGetReportUploads() == CrashReportUploads::Automatic;
+	crashHandlingProviderSetReportUploads(CrashReportUploads::AskAfterCrash);
+	if (consentGiven)
+	{
+		crashHandlingProviderForgetInstallation();
+	}
+}
+
 void onlineFeaturesInitialize()
 {
 	const WzAndroidPackageInfo &info = wzAndroidGetPackageInfo();
@@ -96,6 +117,7 @@ void onlineFeaturesInitialize()
 		debug(LOG_INFO, "Online features: on by default: %s (installed by \"%s\")", (defaultOn.load()) ? "yes" : "no", info.installingPackage.c_str());
 	}
 	debug(LOG_INFO, "Online features: %s (setting: %s)", (onlineFeaturesEnabled()) ? "on" : "off", settingName(setting.load()));
+	applyCrashReportConsent();
 }
 
 bool onlineFeaturesEnabled()
@@ -135,6 +157,15 @@ void setOnlineFeaturesSetting(OnlineFeaturesSetting value)
 	setting = value;
 	saveConfig();
 	const bool enabled = onlineFeaturesEnabled();
+	if (enabled != wasEnabled)
+	{
+		applyCrashReportConsent();
+	}
+	if (enabled)
+	{
+		// (the crash report it offered to send is sent)
+		cancelOrDismissNotificationsWithTag(CRASH_REPORT_TAG);
+	}
 	if (enabled && !wasEnabled)
 	{
 		runWhenEnabled();
@@ -159,14 +190,16 @@ void onlineFeaturesWhenEnabled(const std::function<void ()> &then)
 	whenEnabled.push_back(then);
 }
 
-static void showPrompt(const char *subtitle, const std::function<void ()> &then)
+static void showPrompt(const char *subtitle, const std::function<void ()> &then, const std::function<void ()> &notNow = nullptr)
 {
 	MenuConfirmDialog dialog;
 	dialog.icon = MenuIcon::Globe;
 	dialog.title = WzString::fromUtf8(_("Turn on online features?"));
 	dialog.subtitle = WzString::fromUtf8(subtitle);
 	dialog.message = WzString::fromUtf8(_("Game updates, multiplayer, and downloading videos and maps need them."));
-	dialog.note = WzString::fromUtf8(_("This connects to services run by the Warzone 2100 Project."));
+	dialog.note = WzString::fromUtf8(crashHandlingProviderEnabled()
+		? _("This connects to services run by the Warzone 2100 Project, and sends crash reports to help fix bugs.")
+		: _("This connects to services run by the Warzone 2100 Project."));
 	dialog.linkLabel = _("Privacy policy");
 	dialog.onLink = []() {
 		openURLInBrowser(ONLINE_FEATURES_PRIVACY_POLICY_URL);
@@ -182,6 +215,7 @@ static void showPrompt(const char *subtitle, const std::function<void ()> &then)
 			then();
 		}
 	};
+	dialog.onCancel = notNow;
 	menuShowConfirmDialog(dialog);
 }
 
@@ -195,9 +229,46 @@ void onlineFeaturesRequireThen(const std::function<void ()> &then)
 	showPrompt(_("Needed for what you chose"), then);
 }
 
+// After a crash, with online features off: offers to turn them on to send the crash report. Dismissing it, or
+// Not now, deletes it.
+static bool showCrashReportNotice()
+{
+	static bool shown = false;
+	if (shown || crashHandlingProviderPendingCrashReports() == 0)
+	{
+		return false;
+	}
+	shown = true;
+	WZ_Notification notification;
+	notification.duration = 0;
+	notification.contentTitle = _("The game closed unexpectedly");
+	notification.contentText = _("Turn on online features to send the crash report? It helps fix crashes like this one.");
+	notification.largeIcon = WZ_Notification_Image("images/notifications/exclamation_triangle.png");
+	notification.tag = CRASH_REPORT_TAG;
+	notification.action = WZ_Notification_Action(_("Turn on"), [](const WZ_Notification &) {
+		wzAsyncExecOnMainThread([]() {
+			showPrompt(_("Needed to send the crash report"), nullptr, []() {
+				crashHandlingProviderDiscardPendingCrashReports();
+			});
+		});
+	});
+	notification.onDismissed = [](const WZ_Notification &, WZ_Notification_Dismissal_Reason reason) {
+		if (reason == WZ_Notification_Dismissal_Reason::USER_DISMISSED)
+		{
+			crashHandlingProviderDiscardPendingCrashReports();
+		}
+	};
+	addNotification(notification, WZ_Notification_Trigger::Immediate());
+	return true;
+}
+
 void showOnlineFeaturesNotice()
 {
-	if (onlineFeaturesEnabled() || noticeShown)
+	if (onlineFeaturesEnabled())
+	{
+		return;
+	}
+	if (showCrashReportNotice() || noticeShown)
 	{
 		return;
 	}

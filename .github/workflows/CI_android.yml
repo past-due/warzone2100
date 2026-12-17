@@ -657,3 +657,50 @@ jobs:
         path: |
           ${{ github.workspace }}/device-checks
         if-no-files-found: 'ignore'
+  upload-debug-symbols:
+    strategy:
+      matrix:
+        abi: ['arm64-v8a', 'x86_64']
+      fail-fast: false
+    env:
+      WZ_ABI: ${{ matrix.abi }}
+    name: 'Upload Debug Symbols (${{ matrix.abi }})'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    # The builds that report crashes (-Pwz.official=true): pushes to master, and tag release builds
+    if: (github.repository == 'Warzone2100/warzone2100') && ((github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Draft Tag Release'))
+    needs: android-build
+    environment: upload_symbols
+    # For this job to work, the following secrets must be set in the 'upload_symbols' environment:
+    # SENTRY_AUTH_TOKEN
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+          path: 'src'
+      - name: Download Debug Symbols Artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: 'warzone2100_android_${{ matrix.abi }}_DEBUGSYMBOLS'
+          path: ./dl-archive
+      - name: Extract Debug Symbols
+        run: |
+          # (holds <abi>/libmain.so)
+          7z x "./dl-archive/warzone2100_android_${WZ_ABI}.DEBUGSYMBOLS.7z" -osymbols -aos
+      - name: 'Upload debug symbols'
+        env:
+          SENTRY_AUTH_TOKEN: '${{ secrets.SENTRY_AUTH_TOKEN }}'
+        run: |
+          if [[ -z "${SENTRY_AUTH_TOKEN}" ]]; then
+            echo "No SENTRY_AUTH_TOKEN - skipping"
+            exit 0
+          fi
+          echo "::group::Downloading sentry-cli ..."
+          cmake -P "$(pwd)/src/.ci/githubactions/FetchSentryCLI.cmake"
+          echo "::endgroup::"
+          # Sentry matches ELF debug files to crashes by their build ID
+          echo "::group::sentry-cli debug-files upload"
+          ./sentry-cli/sentry-cli debug-files upload --no-zips -o warzone2100 -p warzone2100 --wait symbols
+          ./sentry-cli/sentry-cli difutil check "symbols/${WZ_ABI}/libmain.so"
+          echo "::endgroup::"
