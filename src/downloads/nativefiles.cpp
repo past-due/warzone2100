@@ -54,6 +54,12 @@
 # include <sys/statvfs.h>
 # include <stdio.h> // renameat2(), renamex_np()
 #endif
+#if defined(__ANDROID__)
+# include <dlfcn.h>
+# if !defined(RENAME_NOREPLACE)
+#  define RENAME_NOREPLACE (1 << 0)
+# endif
+#endif
 
 namespace wzdownloads {
 
@@ -331,6 +337,16 @@ static int renameNoReplace(const char* from, const char* to)
 	return renameat2(AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE);
 # elif defined(HAVE_RENAMEX_NP)
 	return renamex_np(from, to, RENAME_EXCL);
+# elif defined(__ANDROID__)
+	// (bionic has renameat2() from API 30)
+	using RenameAt2Func = int (*)(int, const char*, int, const char*, unsigned);
+	static const auto renameat2Func = reinterpret_cast<RenameAt2Func>(dlsym(RTLD_DEFAULT, "renameat2"));
+	if (renameat2Func)
+	{
+		return renameat2Func(AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE);
+	}
+	errno = ENOSYS;
+	return -1;
 # else
 	(void)from;
 	(void)to;
@@ -371,6 +387,19 @@ static bool nativeMoveFile(const std::string& from, const std::string& to)
 	}
 	if (isUnsupportedError(errno))
 	{
+#if defined(__ANDROID__)
+		// Apps can't make hard links (SELinux), and only the app writes its own storage: check, then rename
+		struct stat st;
+		if (lstat(to.c_str(), &st) == 0)
+		{
+			errno = EEXIST;
+			return false;
+		}
+		if (rename(from.c_str(), to.c_str()) == 0)
+		{
+			return true;
+		}
+#else
 		// link() also fails if `to` exists
 		if (link(from.c_str(), to.c_str()) == 0)
 		{
@@ -380,6 +409,7 @@ static bool nativeMoveFile(const std::string& from, const std::string& to)
 			}
 			return true;
 		}
+#endif
 	}
 	// Different file systems, or no hard links: copy to a new file, then remove the source
 	if (errno != EXDEV && !isUnsupportedError(errno))
