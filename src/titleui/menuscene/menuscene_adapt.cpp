@@ -28,7 +28,8 @@
  * How the Design Bay is drawn, adapted to how fast the GPU draws it.
  *
  * - At very high pixel counts the scene draws a fraction of its targets whatever the GPU, at most RESOLUTION_CAP's
- *   pixels (the UI stays at full resolution).
+ *   pixels (the UI stays at full resolution). On Android, also at most MAX_PIXELS_PER_LOGICAL pixels per logical
+ *   pixel along each axis.
  * - From the GPU's time for the frames that draw the scene (timestamps, smoothed), against a budget of 60 fps (or
  *   the display's frame time, if longer), the render resolution goes down to 75% of native, and back up with
  *   headroom. It's a sub-rectangle of the targets (no reallocation). Under a Render Resolution below 100%, the floor
@@ -48,6 +49,7 @@
 #include "lib/framework/frame.h"
 #include "lib/framework/wzapp.h"
 #include "lib/ivis_opengl/gfx_api.h"
+#include "lib/ivis_opengl/screen.h"
 
 #include "../../dynamicresolution.h"
 #include "../../warzoneconfig.h"
@@ -67,6 +69,11 @@ namespace
 constexpr float MIN_SCALE = 0.75f;
 /// The most pixels the scene draws, by default (2560 x 1440)
 constexpr uint64_t RESOLUTION_CAP = 2560ull * 1440ull;
+#if defined(__ANDROID__)
+/// The most pixels the scene draws per logical pixel, along each axis. A high display scale means a phone's or
+/// tablet's dense screen, whose GPU rarely keeps up with drawing the scene at its native resolution.
+constexpr double MAX_PIXELS_PER_LOGICAL = 1.5;
+#endif
 constexpr float FRACTION_STEP = 0.05f;
 constexpr size_t ADJUST_INTERVAL_FRAMES = 30;
 /// Frames not sampled after the scene starts or changes quality (its first frames: surfaces, caches)
@@ -101,12 +108,12 @@ struct AdaptState
 };
 
 AdaptState state;
-/// The most pixels the scene draws (0: no cap), set with --menu-scene-res-cap
+/// The most pixels the scene draws (0: no cap, MAX_PIXELS_PER_LOGICAL's included), set with --menu-scene-res-cap
 uint64_t resolutionCap = RESOLUTION_CAP;
 float loggedCapFraction = 1.f;
 
-/// The highest fraction of the scene's targets: all of them, or few enough to stay within the resolution cap
-/// (no lower than gfx_api::context::minSceneRenderFraction)
+/// The highest fraction of the scene's targets: all of them, or few enough to stay within the resolution cap (and
+/// on Android, MAX_PIXELS_PER_LOGICAL), no lower than gfx_api::context::minSceneRenderFraction
 float maxFraction()
 {
 	if (resolutionCap == 0)
@@ -117,12 +124,19 @@ float maxFraction()
 	const auto drawable = ctx.getDrawableDimensions();
 	const double targetScale = static_cast<double>(ctx.getSceneRenderScalePercent()) / 100.0;
 	const double pixels = static_cast<double>(drawable.first) * drawable.second * targetScale * targetScale;
-	if (!(pixels > static_cast<double>(resolutionCap)))
+	double fraction = 1.0;
+	if (pixels > static_cast<double>(resolutionCap))
 	{
-		return 1.f;
+		fraction = std::sqrt(static_cast<double>(resolutionCap) / pixels);
 	}
-	const float fraction = static_cast<float>(std::sqrt(static_cast<double>(resolutionCap) / pixels));
-	return std::clamp(fraction, gfx_api::context::minSceneRenderFraction, 1.f);
+#if defined(__ANDROID__)
+	const double targetWidth = static_cast<double>(drawable.first) * targetScale;
+	if (screenWidth > 0 && targetWidth > 0.0)
+	{
+		fraction = std::min(fraction, MAX_PIXELS_PER_LOGICAL * static_cast<double>(screenWidth) / targetWidth);
+	}
+#endif
+	return std::clamp(static_cast<float>(fraction), gfx_api::context::minSceneRenderFraction, 1.f);
 }
 
 /// The lowest fraction of the scene's targets: down to MIN_SCALE of the native resolution whatever the targets'
@@ -140,9 +154,10 @@ void logCap(float highest)
 	{
 		loggedCapFraction = highest;
 		const auto drawable = gfx_api::context::get().getDrawableDimensions();
-		debug(LOG_INFO, "Design Bay: drawing at most %d%% of the resolution (at most %llu pixels, the window %ux%u)",
+		debug(LOG_INFO, "Design Bay: drawing at most %d%% of the resolution (at most %llu pixels, the window %ux%u, "
+			"%ux%u logical)",
 			static_cast<int>(std::lround(highest * 100.f)), static_cast<unsigned long long>(resolutionCap),
-			static_cast<unsigned>(drawable.first), static_cast<unsigned>(drawable.second));
+			static_cast<unsigned>(drawable.first), static_cast<unsigned>(drawable.second), screenWidth, screenHeight);
 	}
 }
 

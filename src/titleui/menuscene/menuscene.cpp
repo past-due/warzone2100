@@ -41,6 +41,7 @@
 #include "lib/framework/input.h"
 #include "lib/framework/wzapp.h"
 #include "lib/gamelib/gtime.h"
+#include "lib/ivis_opengl/gfx_api.h"
 #include "lib/ivis_opengl/imd.h"
 #include "lib/ivis_opengl/pieblitfunc.h"
 #include "lib/ivis_opengl/piestate.h"
@@ -75,6 +76,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cinttypes>
 #include <cmath>
 #include <optional>
 
@@ -133,6 +135,23 @@ static MENU_BACKGROUND_MODE effectiveMode()
 	return war_getMenuBackgroundMode();
 }
 
+#if defined(__ANDROID__)
+/// Auto's first level on Android: High only with Vulkan and 6 GiB of RAM or more
+static MENU_SCENE_QUALITY androidAutoQuality()
+{
+	static std::optional<MENU_SCENE_QUALITY> chosen;
+	if (!chosen.has_value() && gfx_api::context::isInitialized())
+	{
+		const bool vulkan = gfx_api::context::get().getBackendInfoForDisplay().backend == "Vulkan";
+		const uint64_t ramMiB = wzGetCurrentSystemRAM();
+		chosen = (vulkan && ramMiB >= 6144) ? MENU_SCENE_QUALITY::HIGH : MENU_SCENE_QUALITY::MEDIUM;
+		debug(LOG_INFO, "Design Bay: Auto starts at %s (%s, %" PRIu64 " MiB of RAM)",
+			(chosen.value() == MENU_SCENE_QUALITY::HIGH) ? "High" : "Medium", vulkan ? "Vulkan" : "OpenGL ES", ramMiB);
+	}
+	return chosen.value_or(MENU_SCENE_QUALITY::MEDIUM);
+}
+#endif
+
 static MENU_SCENE_QUALITY effectiveQuality()
 {
 	MENU_SCENE_QUALITY quality = qualityOverride.has_value() ? qualityOverride.value() : war_getMenuSceneQuality();
@@ -140,6 +159,8 @@ static MENU_SCENE_QUALITY effectiveQuality()
 	{
 #if defined(__EMSCRIPTEN__)
 		quality = MENU_SCENE_QUALITY::MEDIUM;
+#elif defined(__ANDROID__)
+		quality = androidAutoQuality();
 #else
 		quality = MENU_SCENE_QUALITY::HIGH;
 #endif
