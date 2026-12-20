@@ -92,4 +92,19 @@ bool sdl_Vulkan_Impl::allowImplicitLayers() const
 	return m_allowImplicitLayers;
 }
 
+bool sdl_Vulkan_Impl::windowCanPresent() const
+{
+	if ((SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED)) != 0)
+	{
+		return false;
+	}
+#if defined(__ANDROID__)
+	// (SDL clears it while the window has no surface)
+	const SDL_PropertiesID props = SDL_GetWindowProperties(window);
+	return SDL_GetPointerProperty(props, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr) != nullptr;
+#else
+	return true;
+#endif
+}
+
 #endif // defined(WZ_VULKAN_ENABLED) && defined(HAVE_SDL_VULKAN_H)

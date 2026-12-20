@@ -32,6 +32,8 @@
 
 #include "swapchain_presentation_state.h"
 
+#include <chrono>
+
 struct ScreenFramePipelineState;
 struct VkRoot;
 
@@ -82,10 +84,16 @@ private:
 	void throttleSkippedDrawingFrame();
 	void advanceRingBufferAfterSubmit(ScreenFramePipelineState& state);
 	void completeScreenFrameFinishTail();
+	void noteSurfaceRecoveryFailed(::vk::Result reason);
 
 	VkRoot& _root;
 	SwapchainPresentationState _presentation;
 	FrameSwapchainGate _frameGate;
+	bool _presentedOnce = false;
+	/// How long recovery has kept failing while the window could present
+	double _surfaceRecoveryFailingSeconds = 0.0;
+	bool _surfaceRecoveryFailing = false;
+	std::chrono::steady_clock::time_point _lastSurfaceRecoveryFailure;
 };
 
 } // namespace gfx_api::vk

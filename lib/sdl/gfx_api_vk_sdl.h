@@ -40,6 +40,7 @@ public:
 	virtual void getDrawableSize(int* w, int* h) override;
 
 	virtual bool allowImplicitLayers() const override;
+	virtual bool windowCanPresent() const override;
 
 private:
 	SDL_Window* window;

@@ -105,6 +105,9 @@ namespace gfx_api
 		virtual void getDrawableSize(int* w, int* h) = 0;
 
 		virtual bool allowImplicitLayers() const = 0;
+
+		// Whether the window can present now (ex. it isn't minimized)
+		virtual bool windowCanPresent() const { return true; }
 	};
 }
 

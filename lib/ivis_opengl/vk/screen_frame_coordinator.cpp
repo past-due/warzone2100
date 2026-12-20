@@ -42,6 +42,7 @@
 #include "lib/framework/wzapp.h"
 #include "lib/ivis_opengl/gfx_api_vk.h"
 
+#include <algorithm>
 #include <chrono>
 #include <thread>
 
@@ -71,6 +72,37 @@ void ScreenFrameCoordinator::requestSurfaceLostRecovery()
 	_root.markScreenGeometryDirty();
 }
 
+// Before the first present, offers the user another backend at once.
+// After it, recovery is retried each frame, but only for GRACE_SECONDS while the window can present.
+void ScreenFrameCoordinator::noteSurfaceRecoveryFailed(::vk::Result reason)
+{
+	constexpr double GRACE_SECONDS = 3.0;
+	// (the main loop may have been blocked for longer, ex. while paused on Android)
+	constexpr double MAX_FRAME_SECONDS = 0.25;
+	if (!_presentedOnce)
+	{
+		handleUnrecoverableError(reason);
+	}
+	if (!_root.backend_impl->windowCanPresent())
+	{
+		_surfaceRecoveryFailing = false;
+		_surfaceRecoveryFailingSeconds = 0.0;
+		return;
+	}
+	const auto now = std::chrono::steady_clock::now();
+	if (_surfaceRecoveryFailing)
+	{
+		const std::chrono::duration<double> sinceLast = now - _lastSurfaceRecoveryFailure;
+		_surfaceRecoveryFailingSeconds += std::min(sinceLast.count(), MAX_FRAME_SECONDS);
+	}
+	_surfaceRecoveryFailing = true;
+	_lastSurfaceRecoveryFailure = now;
+	if (_surfaceRecoveryFailingSeconds >= GRACE_SECONDS)
+	{
+		handleUnrecoverableError(reason);
+	}
+}
+
 void ScreenFrameCoordinator::reconcileSwapchainAtFrameOpen()
 {
 	_frameGate.reconcileOk = false;
@@ -88,12 +120,15 @@ void ScreenFrameCoordinator::reconcileSwapchainAtFrameOpen()
 			_root.handleSurfaceLost();
 			_presentation.clearSurfaceLostPending();
 			_presentation.clearSwapchainRecreatePending();
+			_surfaceRecoveryFailing = false;
+			_surfaceRecoveryFailingSeconds = 0.0;
 		}
 		catch (const ::vk::SystemError& e)
 		{
 			auto resultErr = static_cast<::vk::Result>(e.code().value());
 			debug(LOG_ERROR, "reconcileSwapchainAtFrameOpen: handleSurfaceLost failed: %s: %s",
 				::vk::to_string(resultErr).c_str(), e.what());
+			noteSurfaceRecoveryFailed(resultErr);
 			return;
 		}
 	}
@@ -456,6 +491,10 @@ void ScreenFrameCoordinator::presentAndAdvanceRing(ScreenFramePipelineState& sta
 #endif
 		debug(LOG_FATAL, "::vk::Queue::presentKHR: unhandled error: %s", e.what());
 		handleUnrecoverableError(static_cast<::vk::Result>(e.code().value()));
+	}
+	if (presentResult == ::vk::Result::eSuccess || presentResult == ::vk::Result::eSuboptimalKHR)
+	{
+		_presentedOnce = true;
 	}
 
 	if (presentResult == ::vk::Result::eErrorOutOfDateKHR)

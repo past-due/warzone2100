@@ -4986,8 +4986,9 @@ void VkRoot::handleSurfaceLost()
 
 	if (!createSurface())
 	{
-		debug(LOG_FATAL, "createSurface() failed");
-		WZ_THROW_VK_RESULT_EXCEPTION(vk::Result::eErrorInitializationFailed, "createSurface() failed");
+		// (retried at the start of the next frame)
+		debug(LOG_ERROR, "createSurface() failed");
+		WZ_THROW_VK_RESULT_EXCEPTION(vk::Result::eErrorSurfaceLostKHR, "createSurface() failed");
 	}
 
 	debugInfo.Output_SurfaceInformation(physicalDevice, surface, vkDynLoader);
@@ -5196,12 +5197,7 @@ bool findBestAvailablePresentModeForSwapMode(const std::vector<vk::PresentModeKH
 	}
 
 	// VK_PRESENT_MODE_FIFO_KHR is *required* to be supported, so fall back to it
-	if(std::find(availablePresentModes.begin(), availablePresentModes.end(), vk::PresentModeKHR::eFifo) == availablePresentModes.end())
-	{
-		// vk::PresentModeKHR::eFifo is unsupported??
-		debug(LOG_FATAL, "vk::PresentModeKHR::eFifo does not appear to be supported?? Aborting.");
-		abort();
-	}
+	// NOTE: The surface may list no present modes at all
 	outputPresentMode = vk::PresentModeKHR::eFifo;
 	return false;
 }
@@ -5298,6 +5294,11 @@ void VkRoot::createSwapchain(bool allowHandleSurfaceLost)
 
 	_screenFrameCoordinator.presentation().updateCachedExtentLimits(swapChainSupport.capabilities);
 
+	if (swapChainSupport.presentModes.empty())
+	{
+		// (ex. on Android, once its window goes away)
+		WZ_THROW_VK_RESULT_EXCEPTION(vk::Result::eErrorSurfaceLostKHR, "The surface lists no present modes");
+	}
 	if (!findBestAvailablePresentModeForSwapMode(swapChainSupport.presentModes, swapMode, presentMode))
 	{
 		debug(LOG_WARNING, "Unable to find best available presentation mode for swapmode: %s", to_string(swapMode).c_str());
@@ -7759,9 +7760,13 @@ bool VkRoot::recreateSwapchain(const vk::Result& reason)
 	{
 		auto resultErr = static_cast<vk::Result>(e.code().value());
 		debug((resultErr == vk::Result::eSuboptimalKHR) ? LOG_3D : LOG_INFO, "createNewSwapchainAndSwapchainSpecificStuff failed: %s", vk::to_string(resultErr).c_str());
-		if (resultErr == vk::Result::eSuboptimalKHR)
+		if (resultErr == vk::Result::eSuboptimalKHR || resultErr == vk::Result::eErrorSurfaceLostKHR)
 		{
 			// wait for a future go-around, and hopefully it can be recreated (skip drawing in the interim)
+			if (resultErr == vk::Result::eErrorSurfaceLostKHR)
+			{
+				_screenFrameCoordinator.requestSurfaceLostRecovery();
+			}
 			swapchainSize.width = 1;
 			swapchainSize.height = 1;
 		}
