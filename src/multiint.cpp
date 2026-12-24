@@ -428,10 +428,10 @@ void loadMultiScripts()
 		loadExtra = true;
 	}
 
-	// A savegame of a game launched with such a settings file runs its scripts too
+	// A savegame or replay of a game launched with such a settings file runs its scripts too
 	launchScriptsIni.clear();
 	launchScriptsPath.clear();
-	if (getHostLaunch() == HostLaunch::Skirmish || getHostLaunch() == HostLaunch::Autohost)
+	if (challengeFileName.length() > 0 || getHostLaunch() == HostLaunch::Skirmish || getHostLaunch() == HostLaunch::Autohost)
 	{
 		launchScriptsIni = ininame;
 		launchScriptsPath = path;
@@ -6038,6 +6038,13 @@ bool WZGameReplayOptionsHandler::saveOptions(nlohmann::json& object) const
 	// Save campaignName
 	object["campaignName"] = getCampaignName();
 
+	// Save the settings file whose scripts the game runs (a challenge, --skirmish or --autohost), if any
+	if (!getLaunchScriptsIni().isEmpty())
+	{
+		object["launchScriptsIni"] = getLaunchScriptsIni().toUtf8();
+		object["launchScriptsPath"] = getLaunchScriptsPath().toUtf8();
+	}
+
 	// Save tweakOptions
 	object["tweakOptions"] = getCamTweakOptions();
 
@@ -6240,6 +6247,10 @@ bool WZGameReplayOptionsHandler::restoreOptions(const nlohmann::json& object, Em
 	{
 		clearCampaignName();
 	}
+
+	// restore the settings file's scripts (loadMultiScripts() runs them)
+	setRestoredLaunchScripts(WzString::fromUtf8(object.value("launchScriptsIni", std::string())),
+	                         WzString::fromUtf8(object.value("launchScriptsPath", std::string())));
 
 	// restore `tweakOptions`
 	if (object.contains("tweakOptions"))
