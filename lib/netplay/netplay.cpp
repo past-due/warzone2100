@@ -5051,6 +5051,15 @@ static void NETEnableAllowJoining()
 	debug(LOG_NET, "Hosting a server. We are player %d.", selectedPlayer);
 }
 
+bool NETcanHostGames()
+{
+#if defined(__ANDROID__)
+	return false;
+#else
+	return true;
+#endif
+}
+
 bool NEThostGame(const char *SessionName, const char *PlayerName, const Identity& playerIdentity, bool spectatorHost,
                  uint32_t gameType, uint32_t blindMode,
                  UDWORD plyrs,	// # of players
@@ -5083,6 +5092,12 @@ bool NEThostGame(const char *SessionName, const char *PlayerName, const Identity
 			changeColour(NetPlay.hostPlayer, war_getMPcolour(), realSelectedPlayer);
 		}
 		return true;
+	}
+
+	if (!NETcanHostGames())
+	{
+		debug(LOG_ERROR, "This build can't host network games");
+		return false;
 	}
 
 	ASSERT_OR_RETURN(false, activeConnProvider != nullptr, "Active connection provider is not set!");

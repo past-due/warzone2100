@@ -1989,7 +1989,7 @@ private:
 	std::shared_ptr<HubFiltersButton> filtersButton;
 	std::shared_ptr<MenuButton> refreshButton;
 	std::shared_ptr<MenuButton> addressButton;
-	std::shared_ptr<MenuButton> hostButton;
+	std::shared_ptr<MenuButton> hostButton; ///< null if this build can't host
 	std::shared_ptr<MenuFadeScrollList> list;
 	std::shared_ptr<HubNotices> notices;
 	std::shared_ptr<MenuButton> statusButton;
@@ -2033,12 +2033,16 @@ void MultiplayerHubForm::initialize(const std::shared_ptr<MenuScreenFrame> &scre
 
 	stats = std::make_shared<HubStatsLine>();
 	stats->set(HubStatsLine::State::Loading, 0);
-	keyHints = MenuKeyHints::make({
+	std::vector<std::pair<WzString, WzString>> hints = {
 		{"Esc", _("Back")},
 		{"Enter", _("Join")},
 		{"F5", _("Refresh")},
-		{"H", _("Host")},
-	});
+	};
+	if (NETcanHostGames())
+	{
+		hints.push_back({"H", _("Host")});
+	}
+	keyHints = MenuKeyHints::make(hints);
 	auto openProfile = [weakSelf](MenuControl &) {
 		if (auto self = weakSelf.lock())
 		{
@@ -2085,15 +2089,18 @@ void MultiplayerHubForm::initialize(const std::shared_ptr<MenuScreenFrame> &scre
 		}
 	});
 	attach(addressButton);
-	hostButton = MenuButton::make(WzString::fromUtf8(_("Host game")), MenuButtonKind::Primary, MenuIcon::Server);
-	hostButton->setTip(astringf(_("TCP port %d must be opened in your firewall or router to host games!"), NETgetGameserverPort()));
-	hostButton->setOnClick([weakSelf](MenuControl &) {
-		if (auto self = weakSelf.lock())
-		{
-			self->host();
-		}
-	});
-	attach(hostButton);
+	if (NETcanHostGames())
+	{
+		hostButton = MenuButton::make(WzString::fromUtf8(_("Host game")), MenuButtonKind::Primary, MenuIcon::Server);
+		hostButton->setTip(astringf(_("TCP port %d must be opened in your firewall or router to host games!"), NETgetGameserverPort()));
+		hostButton->setOnClick([weakSelf](MenuControl &) {
+			if (auto self = weakSelf.lock())
+			{
+				self->host();
+			}
+		});
+		attach(hostButton);
+	}
 
 	list = MenuFadeScrollList::make();
 	list->setItemSpacing(0);
@@ -2115,7 +2122,11 @@ void MultiplayerHubForm::initialize(const std::shared_ptr<MenuScreenFrame> &scre
 	statusButton->hide();
 	headerBar = std::make_shared<MenuHeaderBar>();
 	headerBar->left = {filtersButton};
-	headerBar->right = {hostButton, addressButton, refreshButton};
+	headerBar->right = {addressButton, refreshButton};
+	if (hostButton)
+	{
+		headerBar->right.insert(headerBar->right.begin(), hostButton);
+	}
 	headerBar->ifRoom = stats;
 
 	const char *const headers[] = {N_("Players"), N_("Game"), N_("Map"), N_("Limits and mods")};
@@ -2373,7 +2384,8 @@ void MultiplayerHubForm::updateStatus()
 		}
 		else if (order.empty())
 		{
-			text = newerVersionSeen ? WzString::fromUtf8(_("There appears to be a game update available!")) : WzString::fromUtf8(_("No games are open right now. Host one!"));
+			text = newerVersionSeen ? WzString::fromUtf8(_("There appears to be a game update available!"))
+				: WzString::fromUtf8(NETcanHostGames() ? _("No games are open right now. Host one!") : _("No games are open right now."));
 		}
 		else
 		{
@@ -2438,9 +2450,12 @@ void MultiplayerHubForm::layOut()
 	if (!compact)
 	{
 		int right = w;
-		const int hostW = std::min(hostButton->idealWidth(), w / 3);
-		hostButton->setGeometry(right - hostW, 0, hostW, barH);
-		right -= hostW + m.gap;
+		if (hostButton)
+		{
+			const int hostW = std::min(hostButton->idealWidth(), w / 3);
+			hostButton->setGeometry(right - hostW, 0, hostW, barH);
+			right -= hostW + m.gap;
+		}
 		const int addressW = addressButton->idealWidth();
 		addressButton->setGeometry(right - addressW, 0, addressW, barH);
 		right -= addressW + m.gap;
@@ -2514,7 +2529,10 @@ void MultiplayerHubForm::placeBars(bool compact)
 	WIDGET &toolbar = compact ? static_cast<WIDGET &>(*headerBar) : *this;
 	for (const std::shared_ptr<WIDGET> &widget : std::initializer_list<std::shared_ptr<WIDGET>>{filtersButton, refreshButton, addressButton, hostButton})
 	{
-		moveTo(toolbar, widget);
+		if (widget)
+		{
+			moveTo(toolbar, widget);
+		}
 	}
 	if (compact)
 	{
@@ -2800,7 +2818,7 @@ void MultiplayerHubForm::run(W_CONTEXT *)
 		inputLoseFocus();
 		refresh();
 	}
-	else if (keyPressed(KEY_H))
+	else if (hostButton && keyPressed(KEY_H))
 	{
 		inputLoseFocus();
 		host();
@@ -2865,7 +2883,10 @@ std::vector<MultiplayerHubPart> MultiplayerHubForm::describe() const
 	parts.push_back({"toolbar:shown", local(shownRect), shownRect.width() > 0, false, 0, shownNote.getText().toUtf8()});
 	parts.push_back({"toolbar:refresh", refreshButton->screenGeometry(), true, false, minHeight, std::string()});
 	parts.push_back({"toolbar:address", addressButton->screenGeometry(), true, false, minHeight, std::string()});
-	parts.push_back({"toolbar:host", hostButton->screenGeometry(), true, false, minHeight, std::string()});
+	if (hostButton)
+	{
+		parts.push_back({"toolbar:host", hostButton->screenGeometry(), true, false, minHeight, std::string()});
+	}
 	parts.push_back({"table-header", local(headerRect), headerRect.width() > 0, false, 0, std::string()});
 	parts.push_back({"list", list->screenGeometry(), true, false, 0, std::to_string(list->numItems())});
 	for (size_t i = 0; i < list->numItems(); ++i)

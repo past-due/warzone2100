@@ -433,6 +433,8 @@ class IClientConnection;
 class IConnectionPollGroup;
 
 bool NETpromoteJoinAttemptToEstablishedConnectionToHost(uint32_t hostPlayer, uint8_t index, const char* playername, NETQUEUE joiningQUEUEInfo, IClientConnection** client_joining_socket, IConnectionPollGroup** client_joining_socket_set);
+/// Whether this build can host network games. (Skirmish and challenges don't need it.)
+bool NETcanHostGames();
 bool NEThostGame(const char *SessionName, const char *PlayerName, const Identity& playerIdentity, bool spectatorHost, // host a game
                  uint32_t gameType, uint32_t blindMode,
 				 UDWORD plyrs, uint16_t desiredOpenSpectatorSlots,

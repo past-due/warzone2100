@@ -292,6 +292,7 @@ void frontendOpenMultiplayer()
 
 void frontendHostMultiplayerGame()
 {
+	ASSERT_OR_RETURN(, NETcanHostGames(), "This build can't host network games");
 	// First of all, make sure we've reset any prior networking state
 	NETshutdown();
 	// don't pretend we are running a network game. Really do it!

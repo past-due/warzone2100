@@ -30,6 +30,7 @@
 
 #include "../../warzoneconfig.h"
 #include "lib/ivis_opengl/bitimage.h"
+#include "lib/netplay/netplay.h"
 #include "../../difficulty.h"
 #include "../../multiint.h"
 #include "../../multiplay.h"
@@ -248,7 +249,8 @@ std::shared_ptr<OptionsForm> makeDefaultsOptionsForm()
 		result->addOption(optionInfo, valueChanger, true);
 	}
 	{
-		auto optionInfo = OptionInfo("defaults.multiplayer.defaultAI", N_("Default AI"), N_("The default AI that fills AI slots in skirmish, and when you host."));
+		auto optionInfo = OptionInfo("defaults.multiplayer.defaultAI", N_("Default AI"), NETcanHostGames() ? N_("The default AI that fills AI slots in skirmish, and when you host.")
+			: N_("The default AI that fills AI slots in skirmish."));
 		optionInfo.setRequiresRestart(true);
 		auto valueChanger = OptionsDropdown<WzString>::make(
 			[]() {

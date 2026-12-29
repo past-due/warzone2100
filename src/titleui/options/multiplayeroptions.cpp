@@ -50,6 +50,7 @@ static OptionInfo::AvailabilityResult IsLobbyIPv6Enabled(const OptionInfo&)
 std::shared_ptr<OptionsForm> makeMultiplayerOptionsForm(bool inGame)
 {
 	auto result = OptionsForm::make();
+	const bool canHost = NETcanHostGames();
 
 	// Your profile (not in a game, which can't leave for it)
 	if (GetGameMode() != GS_NORMAL)
@@ -150,6 +151,7 @@ std::shared_ptr<OptionsForm> makeMultiplayerOptionsForm(bool inGame)
 		result->addOption(optionInfo, valueChanger, true);
 	}
 
+	if (canHost)
 	{
 		auto optionInfo = OptionInfo("defaults.hosting.portMapping", N_("Port Mapping"), N_("Use PCP, NAT-PMP, or UPnP to help configure your router / firewall to allow connections while hosting."));
 		auto valueChanger = OptionsToggleSwitch::make(
@@ -170,8 +172,10 @@ std::shared_ptr<OptionsForm> makeMultiplayerOptionsForm(bool inGame)
 		result->addOption(optionInfo, valueChanger, true);
 	}
 
-	// Hosting Defaults:
-	result->addSection(OptionsSection(N_("Hosting Defaults"), N_("Starting values for games you host. Each lobby can still change them.")), true);
+	// Hosting Defaults (without hosting, those a skirmish uses):
+	result->addSection(canHost ? OptionsSection(N_("Hosting Defaults"), N_("Starting values for games you host. Each lobby can still change them."))
+	                           : OptionsSection(N_("Skirmish Defaults"), N_("Starting values for skirmish games.")), true);
+	if (canHost)
 	{
 		auto optionInfo = OptionInfo("defaults.hosting.chat", N_("Chat"), "");
 		auto valueChanger = OptionsPicker<bool>::make(OptionsPickerWidget::Style::Segments,
@@ -191,6 +195,7 @@ std::shared_ptr<OptionsForm> makeMultiplayerOptionsForm(bool inGame)
 		);
 		result->addOption(optionInfo, valueChanger, true);
 	}
+	if (canHost)
 	{
 		auto optionInfo = OptionInfo("defaults.hosting.inactivityTimeout", N_("Inactivity Timeout"), N_("Kicks players who are inactive for too long."));
 		optionInfo.addAvailabilityCondition(IsNotInGame);
@@ -204,6 +209,7 @@ std::shared_ptr<OptionsForm> makeMultiplayerOptionsForm(bool inGame)
 		);
 		result->addOption(optionInfo, valueChanger, true);
 	}
+	if (canHost)
 	{
 		auto optionInfo = OptionInfo("defaults.hosting.lagKick", N_("Lag Kick"), N_("Kicks players who lag the game for too long."));
 		auto valueChanger = OptionsPicker<int>::make(OptionsPickerWidget::Style::Stepper,
@@ -215,6 +221,7 @@ std::shared_ptr<OptionsForm> makeMultiplayerOptionsForm(bool inGame)
 		);
 		result->addOption(optionInfo, valueChanger, true);
 	}
+	if (canHost)
 	{
 		auto optionInfo = OptionInfo("defaults.hosting.spectatorSlots", N_("Spectator Slots"), N_("Seats for spectators. Before the match begins, players can move to spectators, and spectators can ask to play."));
 		optionInfo.addAvailabilityCondition(IsNotInGame);
@@ -238,6 +245,7 @@ std::shared_ptr<OptionsForm> makeMultiplayerOptionsForm(bool inGame)
 		);
 		result->addOption(optionInfo, valueChanger, true);
 	}
+	if (canHost)
 	{
 		auto optionInfo = OptionInfo("defaults.hosting.onPlayerLeave", N_("On Player Leave"), N_("What happens to the units and structures of a player who leaves."));
 		optionInfo.addAvailabilityCondition(IsNotInGame);

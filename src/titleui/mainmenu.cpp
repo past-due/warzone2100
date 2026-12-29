@@ -41,6 +41,7 @@
 #include "lib/ivis_opengl/pieblitfunc.h"
 #include "lib/ivis_opengl/piestate.h"
 #include "lib/ivis_opengl/screen.h"
+#include "lib/netplay/netplay.h"
 #include "lib/widget/editbox.h"
 #include "lib/widget/form.h"
 
@@ -1165,7 +1166,8 @@ void MainMenuForm::build()
 #else
 	const auto openMultiplayer = []() { profileRequireThen(frontendOpenMultiplayer); };
 #endif
-	addRow("row:multiplayer", WzString::fromUtf8(_("Multiplayer")), MenuIcon::Multiplayer, WzString::fromUtf8(_("Host, join or browse online games")), openMultiplayer)->cue = MenuSceneCue::Multiplayer;
+	const WzString multiplayerHint = WzString::fromUtf8(NETcanHostGames() ? _("Host, join or browse online games") : _("Join or browse online games"));
+	addRow("row:multiplayer", WzString::fromUtf8(_("Multiplayer")), MenuIcon::Multiplayer, multiplayerHint, openMultiplayer)->cue = MenuSceneCue::Multiplayer;
 	const WzString challengesHint = data.challenges > 0
 		// TRANSLATORS: how many challenges the player has won, ex. "2 of 7 won"
 		? WzString::fromUtf8(astringf(_("%zu of %zu won"), data.challengesWon, data.challenges))
