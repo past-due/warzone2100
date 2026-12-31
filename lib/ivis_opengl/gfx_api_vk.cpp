@@ -1941,7 +1941,7 @@ VkPSO::VkPSO(vk::Device _dev,
 					.setBinding(binding)
 					.setDescriptorCount(1)
 					.setDescriptorType(vk::DescriptorType::eStorageBuffer)
-					.setStageFlags(vk::ShaderStageFlagBits::eFragment)
+					.setStageFlags(vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment)
 			);
 		}
 	}
