@@ -1369,6 +1369,8 @@ static bool updateFire(EFFECT *psEffect, LightingData& lightData)
 
 	constexpr int fireLightHeightAboveGround = 28;
 
+	atmosphere::noteBurning(psEffect->position, static_cast<float>(psEffect->radius) / TILE_UNITS);
+
 	light.position = psEffect->position;
 	light.position.y += fireLightHeightAboveGround;
 	light.range = (percent * psEffect->radius * 6) / 100;

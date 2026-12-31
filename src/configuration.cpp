@@ -1104,6 +1104,7 @@ bool loadConfig()
 			war_setSmokeStyle(SMOKE_STYLE::CLASSIC);
 		}
 	}
+	war_setBattleHaze(iniGetBool("battleHaze", true).value());
 
 	std::string defAI = iniGetString("defaultSkirmishAI", DEFAULT_SKIRMISH_AI_SCRIPT_NAME).value();
 	setDefaultSkirmishAI(defAI);
@@ -1424,6 +1425,7 @@ bool saveConfig()
 		case EFFECTS_QUALITY::HIGH: iniSetString("effectsQuality", "high"); break;
 	}
 	iniSetString("smokeStyle", war_getSmokeStyle() == SMOKE_STYLE::ENHANCED ? "enhanced" : "classic");
+	iniSetBool("battleHaze", war_getBattleHaze());
 	iniSetString("defaultSkirmishAI", getDefaultSkirmishAI());
 	iniSetBool("audioCueGroupReporting", war_getPlayAudioCue_GroupReporting());
 
