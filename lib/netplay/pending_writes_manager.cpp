@@ -408,6 +408,11 @@ void PendingWritesManager::safeDispose(IClientConnection* conn)
 		{
 			connProvider->detachConnection(conn);
 		}
+		if (!conn->wasWrittenTo())
+		{
+			delete conn; // There's nothing to deliver
+			return;
+		}
 		conn->requestDeleteLater(std::chrono::steady_clock::now() + CLOSE_TIMEOUT);
 		if (pendingWrites_.count(conn) == 0)
 		{

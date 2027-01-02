@@ -30,6 +30,9 @@
 namespace tcp
 {
 
+// How much may still be received on a closed connection
+static constexpr size_t MAX_DISCARDED_BYTES = 4 * 1024 * 1024;
+
 TCPClientConnection::TCPClientConnection(WzConnectionProvider& connProvider, WzCompressionProvider& compressionProvider, PendingWritesManager& pwm, Socket* rawSocket)
 	: IClientConnection(connProvider, compressionProvider, pwm),
 	socket_(rawSocket),
@@ -208,6 +211,13 @@ bool TCPClientConnection::isClosedByOtherSide()
 			{
 				return sockErr != EWOULDBLOCK;
 			}
+			continue;
+		}
+		discardedBytes_ += static_cast<size_t>(received);
+		if (discardedBytes_ > MAX_DISCARDED_BYTES)
+		{
+			debug(LOG_NET, "Too much data received from closed socket %p", static_cast<void*>(socket_));
+			return true;
 		}
 	}
 	return false;

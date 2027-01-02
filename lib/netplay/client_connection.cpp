@@ -182,6 +182,7 @@ net::result<ssize_t> IClientConnection::writeAll(const void* buf, size_t size, s
 
 	if (!isCompressed())
 	{
+		wasWrittenTo_ = true;
 		pwm_->append(this, [buf, size](std::vector<uint8_t>& writeQueue)
 		{
 			writeQueue.insert(writeQueue.end(), static_cast<char const*>(buf), static_cast<char const*>(buf) + size);
@@ -244,6 +245,7 @@ net::result<void> IClientConnection::flush(size_t* rawByteCount)
 		return {};  // No data to flush out.
 	}
 
+	wasWrittenTo_ = true;
 	// NOTE: capturing compressionBuf by reference is safe only because append() invokes
 	// the callback synchronously (while holding the pending-writes lock) before returning;
 	// the buffer is cleared immediately below. Do not change append() to defer the callback.

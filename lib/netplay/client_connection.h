@@ -208,7 +208,7 @@ public:
 	/// </summary>
 	virtual GracefulCloseStatus updateGracefulClose() = 0;
 	/// <summary>
-	/// Whether the other side has closed the connection too, or it's broken. May discard incoming data.
+	/// Whether the other side has closed the connection too, it's broken, or a limit was reached. May discard incoming data.
 	/// </summary>
 	virtual bool isClosedByOtherSide() = 0;
 
@@ -225,6 +225,11 @@ public:
 	bool deleteLaterRequested() const
 	{
 		return deleteLater_;
+	}
+
+	bool wasWrittenTo() const
+	{
+		return wasWrittenTo_;
 	}
 
 	void requestDeleteLater(std::chrono::steady_clock::time_point deadline)
@@ -290,6 +295,7 @@ private:
 
 	std::unique_ptr<ICompressionAdapter> compressionAdapter_;
 	std::unique_ptr<IDescriptorSet> readAllDescriptorSet_;
+	bool wasWrittenTo_ = false;
 	bool deleteLater_ = false;
 	std::chrono::steady_clock::time_point deleteDeadline_;
 	bool isCompressed_ = false;

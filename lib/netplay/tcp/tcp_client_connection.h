@@ -70,6 +70,7 @@ private:
 	friend class TCPConnectionPollGroup;
 
 	Socket* socket_ = nullptr;
+	size_t discardedBytes_ = 0;
 
 	std::unique_ptr<IDescriptorSet> connStatusDescriptorSet_;
 };
