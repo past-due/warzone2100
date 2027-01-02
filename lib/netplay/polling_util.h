@@ -36,9 +36,10 @@ class IDescriptorSet;
 /// <summary>
 /// Checks which client connections are ready for reading within the specified
 /// `timeout` by performing poll operation on `readableSet`.
+/// Doesn't wait if a connection has data left to decompress, which counts as ready too.
 ///
-/// User of the function should check the `readableSet` after calling this function
-/// to see which descriptors were set by the internal poll operation (by calling `IDescriptorSet::isSet()`).
+/// User of the function should check `IClientConnection::readReady()` after calling this function
+/// (connections with data left to decompress may not be set in `readableSet`).
 /// </summary>
 /// <param name="conns">List of client connections to poll.</param>
 /// <param name="readableSet">`IDescriptorSet` instance, which may have some of

@@ -43,6 +43,12 @@ void resetDescriptorSet(const std::vector<IClientConnection*>& conns, IDescripto
 	}
 }
 
+// Whether there's data left to decompress from the last read
+bool hasDataToDecompress(const IClientConnection& conn)
+{
+	return conn.isCompressed() && !conn.compressionAdapter().decompressionNeedInput();
+}
+
 } // anonymous namespace
 
 net::result<int> checkConnectionsReadable(const std::vector<IClientConnection*>& conns,
@@ -58,41 +64,38 @@ net::result<int> checkConnectionsReadable(const std::vector<IClientConnection*>&
 	{
 		ASSERT(conn->isValid(), "Invalid connection!");
 
-		if (conn->isCompressed() && !conn->compressionAdapter().decompressionNeedInput())
+		if (hasDataToDecompress(*conn))
 		{
 			compressedReady = true;
-			break;
 		}
 	}
 
-	if (compressedReady)
-	{
-		// A socket already has some data ready. Don't really poll the sockets.
-		for (auto& conn : conns)
-		{
-			conn->setReadReady(conn->isCompressed() && !conn->compressionAdapter().decompressionNeedInput());
-		}
-		return conns.size();
-	}
-
+	// Don't wait if a connection has some data ready already, but always poll the others too
 	resetDescriptorSet(conns, readableSet);
-	const auto pollRes = readableSet.poll(timeout);
+	const auto pollRes = readableSet.poll(compressedReady ? std::chrono::milliseconds{ 0 } : timeout);
 	if (!pollRes.has_value())
 	{
 		const auto msg = pollRes.error().message();
 		debug(LOG_ERROR, "poll failed: %s", msg.c_str());
-		return pollRes;
+		if (!compressedReady)
+		{
+			return pollRes;
+		}
 	}
 
-	if (pollRes.value() == 0)
+	const bool anySet = pollRes.value_or(0) > 0;
+	if (!anySet && !compressedReady)
 	{
 		debug(LOG_WARNING, "poll timed out after waiting for %u milliseconds", static_cast<unsigned int>(timeout.count()));
 		return 0;
 	}
 
+	int readyCount = 0;
 	for (auto& conn : conns)
 	{
-		conn->setReadReady(readableSet.isSet(conn).value_or(false));
+		const bool ready = hasDataToDecompress(*conn) || (anySet && readableSet.isSet(conn).value_or(false));
+		conn->setReadReady(ready);
+		readyCount += ready ? 1 : 0;
 	}
-	return pollRes.value();
+	return compressedReady ? readyCount : pollRes.value();
 }
