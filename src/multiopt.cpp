@@ -769,6 +769,14 @@ bool multiGameShutdown()
 		{
 			wzYieldCurrentThread();  // TODO Make a wzDelay() function?
 		}
+
+		if (NetPlay.isHost)
+		{
+			// Clients may not notice the closed connection until it times out
+			auto w = NETbeginEncode(NETbroadcastQueue(), NET_HOST_DROPPED);
+			NETend(w);
+			NETflush();
+		}
 	}
 	// close game
 	NETclose();

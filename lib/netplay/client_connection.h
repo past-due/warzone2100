@@ -42,6 +42,13 @@ class PendingWritesManager;
 class WzCompressionProvider;
 class WzConnectionProvider;
 
+enum class GracefulCloseStatus
+{
+	InProgress,	///< Destroying the connection may lose sent data.
+	Delivered,	///< The other side has received everything, but may not know yet that the connection was closed.
+	Finished,	///< The connection can be destroyed.
+};
+
 /// <summary>
 /// Basic abstraction over client connection sockets.
 ///
@@ -197,10 +204,9 @@ public:
 	/// </summary>
 	virtual void beginGracefulClose() = 0;
 	/// <summary>
-	/// Whether the connection can be destroyed without losing data that can still be delivered.
-	/// May discard incoming data.
+	/// Call regularly after `beginGracefulClose()`, until it's finished. May discard incoming data.
 	/// </summary>
-	virtual bool isGracefulCloseFinished() = 0;
+	virtual GracefulCloseStatus updateGracefulClose() = 0;
 	/// <summary>
 	/// Whether the other side has closed the connection too, or it's broken. May discard incoming data.
 	/// </summary>

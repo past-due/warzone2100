@@ -41,6 +41,7 @@ namespace gns
 {
 
 class GNSListenSocket;
+class GNSListenSocketHandle;
 class GNSClientConnection;
 
 /// <summary>
@@ -87,7 +88,7 @@ public:
 
 	// Create the connection object for a connection queued by the listen socket for `accept()`.
 	// Returns `nullptr` if the connection was disposed of (and its handle closed) while queued.
-	GNSClientConnection* acceptPendingConnection(HSteamNetConnection hConn);
+	GNSClientConnection* acceptPendingConnection(HSteamNetConnection hConn, std::shared_ptr<GNSListenSocketHandle> listenSocket);
 
 	// Called by `~GNSListenSocket()`.
 	void listenSocketDestroyed(const GNSListenSocket* sock);
@@ -121,6 +122,8 @@ private:
 	ISteamNetworkingSockets* networkInterface_ = nullptr;
 	std::unordered_map<HSteamNetConnection, GNSClientConnection*> activeClients_;
 	std::pair<HSteamListenSocket, GNSListenSocket*> activeListenSocket_ = { k_HSteamListenSocket_Invalid, nullptr };
+	// The last GNS listen socket opened on each port
+	std::unordered_map<uint16_t, std::weak_ptr<GNSListenSocketHandle>> listenSocketHandles_;
 	std::vector<SteamNetworkingConfigValue_t> listenSocketOpts_;
 	std::vector<SteamNetworkingConfigValue_t> clientConnOpts_;
 	std::unique_ptr<IAddressResolver> addressResolver_;

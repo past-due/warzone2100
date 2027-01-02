@@ -32,13 +32,25 @@
 namespace gns
 {
 
-GNSListenSocket::GNSListenSocket(WzConnectionProvider& connProvider, WzCompressionProvider& compressionProvider, PendingWritesManager& pwm,
-	ISteamNetworkingSockets* networkInterface, HSteamListenSocket sock)
-	: IListenSocket(connProvider, compressionProvider, pwm),
-	networkInterface_(networkInterface),
+GNSListenSocketHandle::GNSListenSocketHandle(ISteamNetworkingSockets* networkInterface, HSteamListenSocket sock)
+	: networkInterface_(networkInterface),
 	sock_(sock)
 {
 	ASSERT(networkInterface_ != nullptr && sock != k_HSteamListenSocket_Invalid, "Invalid internal GNS handles");
+}
+
+GNSListenSocketHandle::~GNSListenSocketHandle()
+{
+	const bool closed = networkInterface_->CloseListenSocket(sock_);
+	ASSERT(closed, "Failed to close listen socket properly");
+}
+
+GNSListenSocket::GNSListenSocket(WzConnectionProvider& connProvider, WzCompressionProvider& compressionProvider, PendingWritesManager& pwm,
+	std::shared_ptr<GNSListenSocketHandle> sock)
+	: IListenSocket(connProvider, compressionProvider, pwm),
+	sock_(std::move(sock))
+{
+	ASSERT(sock_ != nullptr, "Invalid listen socket handle");
 }
 
 GNSListenSocket::~GNSListenSocket()
@@ -49,8 +61,6 @@ GNSListenSocket::~GNSListenSocket()
 	{
 		gnsConnProvider->disposeUnacceptedConnection(pendingAcceptedConnections_.front());
 	}
-	const bool closed = networkInterface_->CloseListenSocket(sock_);
-	ASSERT(closed, "Failed to close listen socket properly");
 }
 
 IListenSocket::IPVersionsMask GNSListenSocket::supportedIpVersions() const
@@ -71,7 +81,7 @@ IClientConnection* GNSListenSocket::accept()
 	{
 		const auto clientConnHandle = pendingAcceptedConnections_.front();
 		pendingAcceptedConnections_.pop();
-		if (auto* res = gnsConnProvider->acceptPendingConnection(clientConnHandle))
+		if (auto* res = gnsConnProvider->acceptPendingConnection(clientConnHandle, sock_))
 		{
 			return res;
 		}

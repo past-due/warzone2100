@@ -1915,6 +1915,20 @@ static void NETclientHandleHostDisconnected()
 	NetPlay.isHostAlive = false;
 }
 
+void NETclientHostHasLeft()
+{
+	ASSERT_OR_RETURN(, !NetPlay.isHost, "Should only be called by clients!");
+	if (bsocket == nullptr)
+	{
+		return; // already handled
+	}
+	debug(LOG_NET, "The host has left!");
+	NETlogEntry("The host has left!", SYNC_FLAG, NetPlay.hostPlayer);
+	NETclientHandleHostDisconnected();
+	ingame.localJoiningInProgress = false;
+	NETclose();
+}
+
 void NETflush()
 {
 	if (!NetPlay.bComms)

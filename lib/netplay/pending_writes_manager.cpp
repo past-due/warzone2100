@@ -35,6 +35,8 @@ static constexpr std::chrono::seconds CLOSE_TIMEOUT{ 20 };
 static constexpr std::chrono::seconds SEND_AFTER_CLOSED_BY_OTHER_SIDE_TIMEOUT{ 1 };
 static constexpr size_t MAX_CLOSING_CONNECTIONS = 64;
 static constexpr int32_t CLOSING_CHECK_INTERVAL_MS = 20;
+// How long to wait at exit for the other side to notice that a connection was closed
+static constexpr std::chrono::seconds EXIT_CLOSE_NOTICE_TIMEOUT{ 1 };
 static constexpr int32_t NO_PROGRESS_RETRY_DELAY_MS = 5;
 
 // Whether a failed send may succeed if repeated later
@@ -64,7 +66,12 @@ void PendingWritesManager::deinitialize(std::chrono::steady_clock::time_point dr
 		// No-op in case of a repeated `deinitialize()` call
 		return;
 	}
-	while (std::chrono::steady_clock::now() < drainDeadline && hasClosingConnections())
+	while (std::chrono::steady_clock::now() < drainDeadline && hasClosingConnections(GracefulCloseStatus::InProgress))
+	{
+		wzDelay(5);
+	}
+	const auto noticeDeadline = std::min(drainDeadline, std::chrono::steady_clock::now() + EXIT_CLOSE_NOTICE_TIMEOUT);
+	while (std::chrono::steady_clock::now() < noticeDeadline && hasClosingConnections(GracefulCloseStatus::Delivered))
 	{
 		wzDelay(5);
 	}
@@ -80,14 +87,14 @@ void PendingWritesManager::deinitialize(std::chrono::steady_clock::time_point dr
 	// Connections handed over for deferred deletion by `safeDispose()` are owned by this manager.
 	// Any data still pending is dropped.
 	ConnectionThreadWriteMap abandonedWrites;
-	std::vector<IClientConnection*> abandonedConnections;
+	std::vector<ClosingConnection> abandonedConnections;
 	wzMutexLock(mtx_);
 	abandonedWrites.swap(pendingWrites_);
 	abandonedConnections.swap(closingConnections_);
 	wzMutexUnlock(mtx_);
-	for (IClientConnection* conn : abandonedConnections)
+	for (const auto& closing : abandonedConnections)
 	{
-		delete conn;
+		delete closing.conn;
 	}
 	for (auto& pendingConnWrite : abandonedWrites)
 	{
@@ -145,13 +152,18 @@ net::result<int> PendingWritesManager::checkConnectionsWritable(IDescriptorSet& 
 	return pollRes.value();
 }
 
-bool PendingWritesManager::hasClosingConnections() const
+bool PendingWritesManager::hasClosingConnections(GracefulCloseStatus status) const
 {
 	bool result = false;
-	executeUnderLock([this, &result]
+	executeUnderLock([this, status, &result]
 	{
-		result = !closingConnections_.empty() || std::any_of(pendingWrites_.begin(), pendingWrites_.end(),
-			[](const ConnectionThreadWriteMap::value_type& pendingConnWrite) { return pendingConnWrite.first->deleteLaterRequested(); });
+		result = std::any_of(closingConnections_.begin(), closingConnections_.end(),
+			[status](const ClosingConnection& closing) { return closing.status == status; });
+		if (!result && status == GracefulCloseStatus::InProgress)
+		{
+			result = std::any_of(pendingWrites_.begin(), pendingWrites_.end(),
+				[](const ConnectionThreadWriteMap::value_type& pendingConnWrite) { return pendingConnWrite.first->deleteLaterRequested(); });
+		}
 	});
 	return result;
 }
@@ -159,17 +171,25 @@ bool PendingWritesManager::hasClosingConnections() const
 void PendingWritesManager::finishClose(IClientConnection* conn)
 {
 	conn->beginGracefulClose();
-	if (conn->isGracefulCloseFinished())
+	const auto status = conn->updateGracefulClose();
+	if (status == GracefulCloseStatus::Finished)
 	{
 		delete conn;
 		return;
 	}
 	if (closingConnections_.size() >= MAX_CLOSING_CONNECTIONS)
 	{
-		delete closingConnections_.front();
-		closingConnections_.erase(closingConnections_.begin());
+		// Make room, preferably without losing any data
+		auto it = std::find_if(closingConnections_.begin(), closingConnections_.end(),
+			[](const ClosingConnection& closing) { return closing.status == GracefulCloseStatus::Delivered; });
+		if (it == closingConnections_.end())
+		{
+			it = closingConnections_.begin();
+		}
+		delete it->conn;
+		closingConnections_.erase(it);
 	}
-	closingConnections_.push_back(conn);
+	closingConnections_.push_back({conn, status});
 }
 
 void PendingWritesManager::updateClosingConnections()
@@ -177,14 +197,14 @@ void PendingWritesManager::updateClosingConnections()
 	const auto now = std::chrono::steady_clock::now();
 	for (auto it = closingConnections_.begin(); it != closingConnections_.end();)
 	{
-		IClientConnection* conn = *it;
-		const bool finished = conn->isGracefulCloseFinished();
-		if (!finished && now < conn->deleteDeadline())
+		IClientConnection* conn = it->conn;
+		it->status = conn->updateGracefulClose();
+		if (it->status != GracefulCloseStatus::Finished && now < conn->deleteDeadline())
 		{
 			++it;
 			continue;
 		}
-		if (!finished)
+		if (it->status == GracefulCloseStatus::InProgress)
 		{
 			debug(LOG_NET, "Connection %p was not closed by the other side in time", static_cast<void*>(conn));
 		}

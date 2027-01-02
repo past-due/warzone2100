@@ -58,7 +58,7 @@ public:
 	virtual net::result<void> connectionStatus() const override;
 
 	virtual void beginGracefulClose() override;
-	virtual bool isGracefulCloseFinished() override;
+	virtual GracefulCloseStatus updateGracefulClose() override;
 	virtual bool isClosedByOtherSide() override;
 
 	virtual void setConnectedTimeout(std::chrono::milliseconds timeout) override;

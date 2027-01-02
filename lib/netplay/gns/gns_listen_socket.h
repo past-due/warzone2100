@@ -26,6 +26,7 @@
 #include <steam/isteamnetworkingsockets.h>
 #include <steam/steamnetworkingtypes.h>
 
+#include <memory>
 #include <queue>
 
 class WzCompressionProvider;
@@ -33,6 +34,29 @@ class WzConnectionProvider;
 
 namespace gns
 {
+
+/// <summary>
+/// Owns a GNS listen socket. Shared by `GNSListenSocket` and all connections accepted on it.
+///
+/// NOTE: Closing the listen socket makes GNS destroy these connections, including any undelivered data.
+/// </summary>
+class GNSListenSocketHandle
+{
+public:
+
+	GNSListenSocketHandle(ISteamNetworkingSockets* networkInterface, HSteamListenSocket sock);
+	~GNSListenSocketHandle();
+
+	GNSListenSocketHandle(const GNSListenSocketHandle&) = delete;
+	GNSListenSocketHandle& operator=(const GNSListenSocketHandle&) = delete;
+
+	HSteamListenSocket get() const { return sock_; }
+
+private:
+
+	ISteamNetworkingSockets* networkInterface_;
+	HSteamListenSocket sock_;
+};
 
 /// <summary>
 /// GNS-specific implementation of the `IListenSocket` interface.
@@ -53,7 +77,7 @@ class GNSListenSocket : public IListenSocket
 public:
 
 	explicit GNSListenSocket(WzConnectionProvider& connProvider, WzCompressionProvider& compressionProvider, PendingWritesManager& pwm,
-		ISteamNetworkingSockets* networkInterface, HSteamListenSocket sock);
+		std::shared_ptr<GNSListenSocketHandle> sock);
 	virtual ~GNSListenSocket() override;
 
 	virtual IClientConnection* accept() override;
@@ -64,8 +88,7 @@ private:
 
 	void addPendingAcceptedConnection(HSteamNetConnection conn);
 
-	ISteamNetworkingSockets* networkInterface_;
-	HSteamListenSocket sock_;
+	std::shared_ptr<GNSListenSocketHandle> sock_;
 	std::queue<HSteamNetConnection> pendingAcceptedConnections_;
 
 	friend class GNSConnectionProvider;

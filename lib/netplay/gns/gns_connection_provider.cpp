@@ -187,17 +187,36 @@ net::result<std::unique_ptr<IConnectionAddress>> GNSConnectionProvider::resolveH
 
 net::result<IListenSocket*> GNSConnectionProvider::openListenSocket(uint16_t port)
 {
-	SteamNetworkingIPAddr addr;
-	addr.Clear();
-	addr.m_port = port;
-
-	HSteamListenSocket h = networkInterface_->CreateListenSocketIP(addr, listenSocketOpts_.size(), listenSocketOpts_.data());
-	if (h == k_HSteamListenSocket_Invalid)
+	const auto lastHandleIt = listenSocketHandles_.find(port);
+	const bool wasOpen = lastHandleIt != listenSocketHandles_.end();
+	// Reuse the last socket if connections of the previous game still keep it open
+	auto handle = wasOpen ? lastHandleIt->second.lock() : nullptr;
+	if (handle && activeListenSocket_.second != nullptr && activeListenSocket_.first == handle->get())
 	{
-		return tl::make_unexpected(make_network_error_code(EBADF)); // bad file descriptor
+		return tl::make_unexpected(std::make_error_code(std::errc::address_in_use));
 	}
-	auto gnsListenSock = new GNSListenSocket(*this, WzCompressionProvider::Instance(), PendingWritesManagerMap::instance().get(type()), networkInterface_, h);
-	activeListenSocket_ = { h, gnsListenSock };
+	if (!handle)
+	{
+		SteamNetworkingIPAddr addr;
+		addr.Clear();
+		addr.m_port = port;
+
+		HSteamListenSocket h = networkInterface_->CreateListenSocketIP(addr, listenSocketOpts_.size(), listenSocketOpts_.data());
+		// GNS needs a moment to free the port of a listen socket that was just closed
+		for (int retries = wasOpen ? 20 : 0; h == k_HSteamListenSocket_Invalid && retries > 0; --retries)
+		{
+			wzDelay(10);
+			h = networkInterface_->CreateListenSocketIP(addr, listenSocketOpts_.size(), listenSocketOpts_.data());
+		}
+		if (h == k_HSteamListenSocket_Invalid)
+		{
+			return tl::make_unexpected(make_network_error_code(EBADF)); // bad file descriptor
+		}
+		handle = std::make_shared<GNSListenSocketHandle>(networkInterface_, h);
+		listenSocketHandles_[port] = handle;
+	}
+	auto gnsListenSock = new GNSListenSocket(*this, WzCompressionProvider::Instance(), PendingWritesManagerMap::instance().get(type()), handle);
+	activeListenSocket_ = { handle->get(), gnsListenSock };
 	return gnsListenSock;
 }
 
@@ -373,7 +392,7 @@ void GNSConnectionProvider::disposeUnacceptedConnection(HSteamNetConnection hCon
 	disposeConnectionImpl(hConn);
 }
 
-GNSClientConnection* GNSConnectionProvider::acceptPendingConnection(HSteamNetConnection hConn)
+GNSClientConnection* GNSConnectionProvider::acceptPendingConnection(HSteamNetConnection hConn, std::shared_ptr<GNSListenSocketHandle> listenSocket)
 {
 	ASSERT_OR_RETURN(nullptr, hConn != k_HSteamNetConnection_Invalid, "Invalid GNS connection handle");
 	std::unique_lock lock(activeClientsMtx_);
@@ -383,7 +402,7 @@ GNSClientConnection* GNSConnectionProvider::acceptPendingConnection(HSteamNetCon
 		return nullptr; // Disposed of while queued
 	}
 	ASSERT_OR_RETURN(nullptr, it->second == nullptr, "Connection %u already has a connection object", hConn);
-	auto conn = new GNSClientConnection(*this, WzCompressionProvider::Instance(), PendingWritesManagerMap::instance().get(type()), networkInterface_, hConn);
+	auto conn = new GNSClientConnection(*this, WzCompressionProvider::Instance(), PendingWritesManagerMap::instance().get(type()), networkInterface_, hConn, std::move(listenSocket));
 	it->second = conn;
 	return conn;
 }

@@ -352,6 +352,7 @@ bool NETrecvFile(NETQUEUE queue);                ///< Receive file chunk. Return
 unsigned NETgetDownloadProgress(unsigned player);     ///< Returns 100 when done.
 
 int NETclose();					// close current game
+void NETclientHostHasLeft();			// handle the host leaving (clients only)
 int NETshutdown();					// leave the game in play.
 
 bool netplayShutDown();

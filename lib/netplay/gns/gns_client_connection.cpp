@@ -36,30 +36,41 @@
 namespace gns
 {
 
+// For how long GNS repeats that a connection was closed, whenever the other side sends something
+static constexpr std::chrono::seconds GNS_FIN_WAIT_TIME{ 5 };
+
 GNSClientConnection::GNSClientConnection(WzConnectionProvider& connProvider, WzCompressionProvider& compressionProvider, PendingWritesManager& pwm,
-		ISteamNetworkingSockets* networkInterface, HSteamNetConnection conn)
+		ISteamNetworkingSockets* networkInterface, HSteamNetConnection conn, std::shared_ptr<GNSListenSocketHandle> listenSocket)
 	: IClientConnection(connProvider, compressionProvider, pwm),
 	networkInterface_(networkInterface),
-	conn_(conn)
+	conn_(conn),
+	listenSocket_(std::move(listenSocket))
 {
 	ASSERT(isValid(), "Invalid GNS client connection handle");
 }
 
 GNSClientConnection::~GNSClientConnection()
 {
+	if (gracefullyClosedTime_.has_value())
+	{
+		return;
+	}
 	if (!isValid())
 	{
 		debug(LOG_WARNING, "~GNSClientConnection: expired connection handle");
 		return;
 	}
+	closeConnectionHandle();
+}
+
+void GNSClientConnection::closeConnectionHandle()
+{
 	// This is a best-effort attempt to flush the connection before closing it.
 	// If it fails, we can still close the connection.
 	flushPendingMessages();
-	if (!networkInterface_->CloseConnection(conn_, 0, nullptr, true))
-	{
-		// Closing the listen socket closes all connections accepted on it
-		debug(LOG_NET, "Connection %u is closed already", conn_);
-	}
+	const bool closed = networkInterface_->CloseConnection(conn_, 0, nullptr, true);
+	ASSERT(closed, "Failed to close client connection properly");
+	expireConnectionHandle();
 }
 
 net::result<ssize_t> GNSClientConnection::sendImpl(const std::vector<uint8_t>& data)
@@ -194,15 +205,31 @@ void GNSClientConnection::beginGracefulClose()
 	}
 }
 
-bool GNSClientConnection::isGracefulCloseFinished()
+GracefulCloseStatus GNSClientConnection::updateGracefulClose()
 {
-	SteamNetConnectionRealTimeStatus_t status;
-	if (!isValid() || networkInterface_->GetConnectionRealTimeStatus(conn_, &status, 0, nullptr) != k_EResultOK)
+	const auto now = std::chrono::steady_clock::now();
+	if (gracefullyClosedTime_.has_value())
 	{
-		return true;
+		return (now - gracefullyClosedTime_.value() < GNS_FIN_WAIT_TIME) ? GracefulCloseStatus::Delivered : GracefulCloseStatus::Finished;
 	}
-	return status.m_eState != k_ESteamNetworkingConnectionState_Connected
-		|| (status.m_cbPendingReliable == 0 && status.m_cbSentUnackedReliable == 0);
+	SteamNetConnectionRealTimeStatus_t status;
+	if (!isValid() || networkInterface_->GetConnectionRealTimeStatus(conn_, &status, 0, nullptr) != k_EResultOK
+		|| status.m_eState != k_ESteamNetworkingConnectionState_Connected)
+	{
+		return GracefulCloseStatus::Finished;
+	}
+	if (status.m_cbPendingReliable != 0 || status.m_cbSentUnackedReliable != 0)
+	{
+		return GracefulCloseStatus::InProgress;
+	}
+	if (!listenSocket_)
+	{
+		return GracefulCloseStatus::Finished;
+	}
+	// Keep the listen socket open until the other side had enough time to notice
+	closeConnectionHandle();
+	gracefullyClosedTime_ = now;
+	return GracefulCloseStatus::Delivered;
 }
 
 bool GNSClientConnection::isClosedByOtherSide()

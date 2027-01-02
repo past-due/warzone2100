@@ -1643,6 +1643,23 @@ bool recvMessage()
 				NETsetPlayerConnectionStatus(CONNECTIONSTATUS_PLAYER_DROPPED, player_id);
 				break;
 			}
+		case NET_HOST_DROPPED:				// host has quit the game
+			{
+				auto r = NETbeginDecode(queue, NET_HOST_DROPPED);
+				NETend(r);
+
+				if (NetPlay.isHost || queue.index != NetPlay.hostPlayer) // only host should be sending this message
+				{
+					if (recordInvalidMessage(queue.index, NET_HOST_DROPPED))
+					{
+						debug(LOG_INFO, "Ignoring NET_HOST_DROPPED from %d - further ones will not be logged", (int)queue.index);
+					}
+					break;
+				}
+
+				NETclientHostHasLeft();
+				break;
+			}
 		case NET_PLAYERRESPONDING:			// remote player is now playing
 			{
 				uint32_t player_id;

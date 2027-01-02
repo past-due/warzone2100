@@ -36,6 +36,7 @@ struct WZ_MUTEX;
 struct WZ_SEMAPHORE;
 
 class IClientConnection;
+enum class GracefulCloseStatus;
 class IDescriptorSet;
 class WzConnectionProvider;
 
@@ -79,7 +80,8 @@ public:
 	void initialize(WzConnectionProvider& connProvider);
 	/// <summary>
 	/// Stop the writer thread.
-	/// Waits until `drainDeadline` at most for closed connections to deliver their remaining data.
+	/// Waits until `drainDeadline` at most for closed connections to deliver their remaining data,
+	/// and for the other side to notice that they were closed.
 	/// </summary>
 	void deinitialize(std::chrono::steady_clock::time_point drainDeadline = {});
 
@@ -141,7 +143,7 @@ private:
 	friend int pendingWritesThreadFunction(void*);
 
 	void threadImplFunction();
-	bool hasClosingConnections() const;
+	bool hasClosingConnections(GracefulCloseStatus status) const;
 	// Delete a closed connection without pending writes, or move it to `closingConnections_`.
 	void finishClose(IClientConnection* conn);
 	void updateClosingConnections();
@@ -152,9 +154,15 @@ private:
 	// Remove a broken connection (later writes to it fail with `ec`). Returns the iterator to the next one.
 	ConnectionThreadWriteMap::iterator failWrites(ConnectionThreadWriteMap::iterator it, const std::error_code& ec);
 
+	struct ClosingConnection
+	{
+		IClientConnection* conn;
+		GracefulCloseStatus status;
+	};
+
 	ConnectionThreadWriteMap pendingWrites_;
 	// Closed connections without pending writes, oldest first
-	std::vector<IClientConnection*> closingConnections_;
+	std::vector<ClosingConnection> closingConnections_;
 	mutable WZ_MUTEX* mtx_ = nullptr;
 	WZ_SEMAPHORE* sema_ = nullptr;
 	WZ_THREAD* thread_ = nullptr;

@@ -180,10 +180,10 @@ void TCPClientConnection::beginGracefulClose()
 	}
 }
 
-bool TCPClientConnection::isGracefulCloseFinished()
+GracefulCloseStatus TCPClientConnection::updateGracefulClose()
 {
 	// There's no other way to tell that everything was received
-	return isClosedByOtherSide();
+	return isClosedByOtherSide() ? GracefulCloseStatus::Finished : GracefulCloseStatus::InProgress;
 }
 
 bool TCPClientConnection::isClosedByOtherSide()

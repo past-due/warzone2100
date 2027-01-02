@@ -25,7 +25,13 @@
 
 #include <steam/steamnetworkingtypes.h>
 
+#include <chrono>
+#include <memory>
 #include <queue>
+
+#include <nonstd/optional.hpp>
+using nonstd::optional;
+using nonstd::nullopt;
 
 class ISteamNetworkingSockets;
 
@@ -33,6 +39,7 @@ namespace gns
 {
 
 class GNSConnectionPollGroup;
+class GNSListenSocketHandle;
 
 /// <summary>
 /// GNS-specific implementation of the `IClientConnection` interface.
@@ -49,8 +56,9 @@ class GNSClientConnection : public IClientConnection
 {
 public:
 
+	// `listenSocket` is the one that the connection was accepted on, if any.
 	explicit GNSClientConnection(WzConnectionProvider& connProvider, WzCompressionProvider& compressionProvider, PendingWritesManager& pwm,
-		ISteamNetworkingSockets* networkInterface, HSteamNetConnection conn);
+		ISteamNetworkingSockets* networkInterface, HSteamNetConnection conn, std::shared_ptr<GNSListenSocketHandle> listenSocket = nullptr);
 	virtual ~GNSClientConnection() override;
 
 	virtual net::result<ssize_t> sendImpl(const std::vector<uint8_t>& data) override;
@@ -70,7 +78,7 @@ public:
 	virtual net::result<void> connectionStatus() const override;
 
 	virtual void beginGracefulClose() override;
-	virtual bool isGracefulCloseFinished() override;
+	virtual GracefulCloseStatus updateGracefulClose() override;
 	virtual bool isClosedByOtherSide() override;
 
 	virtual void setConnectedTimeout(std::chrono::milliseconds timeout) override;
@@ -91,6 +99,9 @@ private:
 	// Reset internal GNS connection handle to an invalid state.
 	// Post-effect: `isValid() == false`.
 	void expireConnectionHandle();
+	// Close the internal GNS connection.
+	// Post-effect: `isValid() == false`.
+	void closeConnectionHandle();
 	// Mark the connection as closed by the other side, or lost. Received messages can still be read.
 	void setDisconnected() { disconnected_ = true; }
 	// Update the reference to the owning poll group. This will be called by `GNSConnectionPollGroup::add/remove()`.
@@ -105,6 +116,9 @@ private:
 	bool useNagle_ = true;
 	bool disconnected_ = false;
 	GNSConnectionPollGroup* pollGroup_ = nullptr;
+	optional<std::chrono::steady_clock::time_point> gracefullyClosedTime_;
+	// Keeps the listen socket open while this connection exists
+	std::shared_ptr<GNSListenSocketHandle> listenSocket_;
 };
 
 } // namespace gns
