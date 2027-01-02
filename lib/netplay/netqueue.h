@@ -304,7 +304,7 @@ public:
 	void operator =(const NetQueue &) = delete;
 
 	// Network related, receiving
-	void writeRawData(const uint8_t *netData, size_t netLen);          ///< Inserts data from the network into the NetQueue.
+	size_t writeRawData(const uint8_t *netData, size_t netLen);        ///< Inserts data from the network into the NetQueue. Returns the number of messages completed by it.
 	// Network related, sending
 	void setWillNeverGetMessagesForNet();                              ///< Marks that we will not be sending this data over the network.
 	unsigned numMessagesForNet() const;                                ///< Checks that we didn't mark that we will not be sending this data over the network (returns 0), and returns the number of messages to be sent.
@@ -337,6 +337,9 @@ public:
 
 	/// The number of messages not yet read (popMessage) - what snapshotUnreadMessages() would return
 	size_t numUnreadMessages() const;
+
+	/// Approximate size in memory of all stored messages
+	inline size_t storedSize() const { return messagesSize; }
 
 	/// Whether the queue's messages are sent over the network / read by the game (setWillNeverGetMessages*)
 	inline bool getsMessagesForNet() const { return canGetMessagesForNet; }
@@ -377,6 +380,7 @@ private:
 	List::iterator                dataPos;                             ///< Last message which was sent over the network.
 	List::iterator                messagePos;                          ///< Last message which was popped.
 	List                          messages;                            ///< List of messages. Messages are added to the front and read from the back.
+	size_t                        messagesSize;                        ///< Approximate size in memory of messages.
 	std::vector<uint8_t>          incompleteReceivedMessageData;       ///< Data from network which has not yet formed an entire message.
 	size_t                        pendingGameTimeUpdateMessages;       ///< Pending GAME_GAME_TIME messages added to this queue
 	bool						  bCurrentMessageWasDecrypted;

@@ -183,10 +183,16 @@ NetMessageBuilder::NetMessageBuilder(uint8_t type, size_t reservedCapacity /* = 
 	data_[0] = type;
 }
 
+static size_t approximateSize(const NetMessage &message)
+{
+	return sizeof(NetMessage) + message.rawData().size();
+}
+
 NetQueue::NetQueue()
 	: canGetMessagesForNet(true)
 	, canGetMessages(true)
 	, messages(MsgAllocator(defaultMemoryPool()))
+	, messagesSize(0)
 	, pendingGameTimeUpdateMessages(0)
 	, bCurrentMessageWasDecrypted(false)
 {
@@ -194,9 +200,10 @@ NetQueue::NetQueue()
 	messagePos = messages.end();
 }
 
-void NetQueue::writeRawData(const uint8_t *netData, size_t netLen)
+size_t NetQueue::writeRawData(const uint8_t *netData, size_t netLen)
 {
 	size_t used = 0;
+	size_t numMessages = 0;
 	std::vector<uint8_t> &buffer = incompleteReceivedMessageData;  // Short alias.
 
 	// Insert the data.
@@ -218,6 +225,8 @@ void NetQueue::writeRawData(const uint8_t *netData, size_t netLen)
 		NetMessageBuilder msg(type, len);
 		msg.append(buffer.data() + used + NetMessage::HEADER_LENGTH, len);
 		messages.emplace_front(msg.build());
+		messagesSize += approximateSize(messages.front());
+		++numMessages;
 
 		if (type == GAME_GAME_TIME)
 		{
@@ -228,6 +237,8 @@ void NetQueue::writeRawData(const uint8_t *netData, size_t netLen)
 
 	// Recycle old data.
 	buffer.erase(buffer.begin(), buffer.begin() + used);
+
+	return numMessages;
 }
 
 size_t NetQueue::currentIncompleteDataBuffered() const
@@ -310,6 +321,7 @@ void NetQueue::pushMessage(NetMessage&& message)
 		++pendingGameTimeUpdateMessages;
 	}
 	messages.emplace_front(std::move(message));
+	messagesSize += approximateSize(messages.front());
 }
 
 void NetQueue::setWillNeverGetMessages()
@@ -345,7 +357,9 @@ bool NetQueue::replaceCurrentWithDecrypted(NetMessage &&decryptedMessage)
 	NetMessage& currentMessage = internal_getMessage();
 	ASSERT_OR_RETURN(false, currentMessage.type() == NET_SECURED_NET_MESSAGE, "Current message is not a secured message!");
 
+	messagesSize -= approximateSize(currentMessage);
 	currentMessage = std::move(decryptedMessage);
+	messagesSize += approximateSize(currentMessage);
 	bCurrentMessageWasDecrypted = true;
 	return true;
 }
@@ -386,6 +400,7 @@ void NetQueue::popOldMessages()
 	while (i != dataPos && i != messagePos)
 	{
 		--i;
+		messagesSize -= approximateSize(*i);
 	}
 
 	if (i == dataPos)

@@ -361,6 +361,23 @@ struct LostConnection
 static std::array<optional<LostConnection>, MAX_CONNECTED_PLAYERS> NET_lostConnections;
 static constexpr std::chrono::milliseconds LOST_CONNECTION_READ_TIMEOUT{ 2000 };
 
+struct ReceivedDataRate
+{
+	std::chrono::steady_clock::time_point since;
+	size_t numMessages = 0;	///< Number of messages received since then.
+	size_t size = 0;	///< Size of the decompressed data received since then.
+	bool wasLogged = false;
+};
+static std::array<ReceivedDataRate, MAX_CONNECTED_PLAYERS> NET_receivedDataRates;	///< For each client (host only).
+static constexpr size_t MESSAGES_PER_SECOND_TO_LOG = 2000;
+static constexpr size_t MAX_MESSAGES_PER_SECOND = 24000;
+static constexpr size_t MAX_DATA_PER_SECOND = 64 * 1024 * 1024;
+
+// Stop reading from a connection while more than this is waiting to be processed.
+// NOTE: GNS has to resend what isn't read in time, so the game shouldn't reach these (not even while downloading files).
+static constexpr size_t MAX_UNPROCESSED_SIZE_FROM_CLIENT = 16 * 1024 * 1024;
+static constexpr size_t MAX_UNPROCESSED_SIZE_FROM_HOST = 256 * 1024 * 1024;
+
 static std::shared_ptr<netlobby::LobbyServerHostingHandlerProtocol> lobbyHostingHandler;
 static PlayerManagementRecord playerManagementRecord;
 
@@ -2021,6 +2038,7 @@ static bool swapPlayerIndexes(uint32_t playerIndexA, uint32_t playerIndexB)
 	// Then swap the networking stuff for these slots
 	std::swap(connected_bsocket[playerIndexA], connected_bsocket[playerIndexB]);
 	std::swap(NET_lostConnections[playerIndexA], NET_lostConnections[playerIndexB]);
+	std::swap(NET_receivedDataRates[playerIndexA], NET_receivedDataRates[playerIndexB]);
 	// should be no need to call SocketSet_AddSocket, since should already be in the socket_set
 	NETswapQueues(NETnetQueue(playerIndexA), NETnetQueue(playerIndexB));
 	std::swap(NET_playerKicked[playerIndexA], NET_playerKicked[playerIndexB]);
@@ -3262,6 +3280,35 @@ static void NETcheckPlayers()
 	}
 }
 
+// Kick a client that sends far more than the game ever does.
+// NOTE: Only for data from clients. A host may exceed this while sending files.
+static void NETcheckReceivedDataRate(uint32_t index, size_t numMessages, size_t size)
+{
+	auto& rate = NET_receivedDataRates[index];
+	const auto now = std::chrono::steady_clock::now();
+	if (now - rate.since >= std::chrono::seconds(1))
+	{
+		rate.since = now;
+		rate.numMessages = 0;
+		rate.size = 0;
+	}
+	rate.numMessages += numMessages;
+	rate.size += size;
+	if (rate.numMessages > MESSAGES_PER_SECOND_TO_LOG && !rate.wasLogged)
+	{
+		debug(LOG_INFO, "Player %" PRIu32 " sent more than %zu messages in a second - further occurrences will not be logged", index, MESSAGES_PER_SECOND_TO_LOG);
+		rate.wasLogged = true;
+	}
+	if (rate.numMessages > MAX_MESSAGES_PER_SECOND)
+	{
+		kickPlayer(index, "Too many messages", ERROR_INVALID, false);
+	}
+	else if (rate.size > MAX_DATA_PER_SECOND)
+	{
+		kickPlayer(index, "Too much data", ERROR_INVALID, false);
+	}
+}
+
 // ////////////////////////////////////////////////////////////////////////
 // Receive a message over the current connection. We return true if there
 // is a message for the higher level code to process, and false otherwise.
@@ -3320,12 +3367,21 @@ bool NETrecvNet(NETQUEUE *queue, uint8_t *type)
 			continue;  // Everything was read already
 		}
 
+		if (NETreceivedDataSize(NETnetQueue(current)) > (NetPlay.isHost ? MAX_UNPROCESSED_SIZE_FROM_CLIENT : MAX_UNPROCESSED_SIZE_FROM_HOST))
+		{
+			continue;
+		}
+
 		bool connectionEnded = false;
 		size_t dataLen = NET_fillBuffer(pSocket, pollGroup, buffer, sizeof(buffer), connectionEnded);
 		if (dataLen > 0)
 		{
 			// we received some data, add to buffer
-			NETinsertRawData(NETnetQueue(current), buffer, dataLen);
+			const size_t numMessages = NETinsertRawData(NETnetQueue(current), buffer, dataLen);
+			if (NetPlay.isHost)
+			{
+				NETcheckReceivedDataRate(current, numMessages, dataLen);
+			}
 		}
 		else if (connectionEnded)
 		{
@@ -3988,6 +4044,7 @@ static void NEThostPromoteTempSocketToPermanentPlayerConnection(unsigned int tem
 	NET_waitingForIndexChangeAckSince[index] = nullopt;
 	NET_playerKicked[index] = false;
 	NET_lostConnections[index].reset();
+	NET_receivedDataRates[index] = ReceivedDataRate();
 	server_socket_set->add(connected_bsocket[index]);
 	NETmoveQueue(NETnetTmpQueue(tempSocketIdx), NETnetQueue(index));
 

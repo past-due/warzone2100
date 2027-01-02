@@ -72,8 +72,9 @@ size_t NETgameQueueRestorePending(unsigned player, const std::vector<std::vector
 /// For an in-process restore, before its messages are put back.
 void NETgameQueueReset(unsigned player);
 
-void NETinsertRawData(NETQUEUE queue, uint8_t *data, size_t dataLen);  ///< Dump raw data from sockets and raw data sent via host here.
+size_t NETinsertRawData(NETQUEUE queue, uint8_t *data, size_t dataLen);  ///< Dump raw data from sockets and raw data sent via host here. Returns the number of messages completed by it.
 void NETinsertMessageFromNet(NETQUEUE queue, NetMessage&& message);     ///< Dump whole NetMessages into the queue.
+size_t NETreceivedDataSize(NETQUEUE queue);      ///< Approximate size in memory of all messages waiting to be processed.
 bool NETisMessageReady(NETQUEUE queue);       ///< Returns true if there is a complete message ready to deserialise in this queue.
 size_t NETincompleteMessageDataBuffered(NETQUEUE queue);
 NetMessage const *NETgetMessage(NETQUEUE queue);///< Returns the current message in the queue which is ready to be deserialised. Do not delete the message.

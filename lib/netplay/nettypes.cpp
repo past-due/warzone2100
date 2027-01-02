@@ -247,14 +247,19 @@ NETQUEUE NETbroadcastQueue(unsigned excludePlayer)
 	return ret;
 }
 
-void NETinsertRawData(NETQUEUE queue, uint8_t *data, size_t dataLen)
+size_t NETinsertRawData(NETQUEUE queue, uint8_t *data, size_t dataLen)
 {
-	receiveQueue(queue)->writeRawData(data, dataLen);
+	return receiveQueue(queue)->writeRawData(data, dataLen);
 }
 
 void NETinsertMessageFromNet(NETQUEUE queue, NetMessage&& newMessage)
 {
 	receiveQueue(queue)->pushMessage(std::move(newMessage));
+}
+
+size_t NETreceivedDataSize(NETQUEUE queue)
+{
+	return receiveQueue(queue)->storedSize();
 }
 
 bool NETisMessageReady(NETQUEUE queue)
