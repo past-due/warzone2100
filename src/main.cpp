@@ -2095,6 +2095,7 @@ void mainShutdown()
 			stopGameLoop(true);
 			break;
 		case GS_TITLE_SCREEN:
+			sendLeavingLobbyMsgsOnShutdown();
 			// if showing the title / menus while quitting, stop the title loop
 			// (currently required for some cleanup)
 			stopTitleLoop();

@@ -25,9 +25,26 @@
 #include "lib/netplay/descriptor_set.h"
 #include "lib/netplay/client_connection.h"
 #include "lib/netplay/wz_connection_provider.h"
-#include "lib/netplay/error_categories.h"
 
+#include <algorithm>
 #include <system_error>
+
+// How long a closed connection is kept to deliver its remaining data (enough for about six TCP retransmissions)
+static constexpr std::chrono::seconds CLOSE_TIMEOUT{ 20 };
+// How long after closing a connection to keep sending if the other side has closed it too (it may still wait for a reply)
+static constexpr std::chrono::seconds SEND_AFTER_CLOSED_BY_OTHER_SIDE_TIMEOUT{ 1 };
+static constexpr size_t MAX_CLOSING_CONNECTIONS = 64;
+static constexpr int32_t CLOSING_CHECK_INTERVAL_MS = 20;
+static constexpr int32_t NO_PROGRESS_RETRY_DELAY_MS = 5;
+
+// Whether a failed send may succeed if repeated later
+static bool isTransientSendError(const std::error_code& ec)
+{
+	return ec == std::errc::interrupted
+		|| ec == std::errc::resource_unavailable_try_again
+		|| ec == std::errc::operation_would_block
+		|| ec == std::errc::no_buffer_space;
+}
 
 PendingWritesManager::PendingWritesManager()
 	: mtx_(wzMutexCreate())
@@ -40,12 +57,16 @@ PendingWritesManager::~PendingWritesManager()
 	mtx_ = nullptr;
 }
 
-void PendingWritesManager::deinitialize()
+void PendingWritesManager::deinitialize(std::chrono::steady_clock::time_point drainDeadline)
 {
 	if (thread_ == nullptr)
 	{
 		// No-op in case of a repeated `deinitialize()` call
 		return;
+	}
+	while (std::chrono::steady_clock::now() < drainDeadline && hasClosingConnections())
+	{
+		wzDelay(5);
 	}
 	// NOTE: The thread releases `mtx_` while polling `writableSet_`,
 	// so it must be stopped before any of its state is touched.
@@ -59,9 +80,15 @@ void PendingWritesManager::deinitialize()
 	// Connections handed over for deferred deletion by `safeDispose()` are owned by this manager.
 	// Any data still pending is dropped.
 	ConnectionThreadWriteMap abandonedWrites;
+	std::vector<IClientConnection*> abandonedConnections;
 	wzMutexLock(mtx_);
 	abandonedWrites.swap(pendingWrites_);
+	abandonedConnections.swap(closingConnections_);
 	wzMutexUnlock(mtx_);
+	for (IClientConnection* conn : abandonedConnections)
+	{
+		delete conn;
+	}
 	for (auto& pendingConnWrite : abandonedWrites)
 	{
 		if (pendingConnWrite.first->deleteLaterRequested())
@@ -118,25 +145,109 @@ net::result<int> PendingWritesManager::checkConnectionsWritable(IDescriptorSet& 
 	return pollRes.value();
 }
 
+bool PendingWritesManager::hasClosingConnections() const
+{
+	bool result = false;
+	executeUnderLock([this, &result]
+	{
+		result = !closingConnections_.empty() || std::any_of(pendingWrites_.begin(), pendingWrites_.end(),
+			[](const ConnectionThreadWriteMap::value_type& pendingConnWrite) { return pendingConnWrite.first->deleteLaterRequested(); });
+	});
+	return result;
+}
+
+void PendingWritesManager::finishClose(IClientConnection* conn)
+{
+	conn->beginGracefulClose();
+	if (conn->isGracefulCloseFinished())
+	{
+		delete conn;
+		return;
+	}
+	if (closingConnections_.size() >= MAX_CLOSING_CONNECTIONS)
+	{
+		delete closingConnections_.front();
+		closingConnections_.erase(closingConnections_.begin());
+	}
+	closingConnections_.push_back(conn);
+}
+
+void PendingWritesManager::updateClosingConnections()
+{
+	const auto now = std::chrono::steady_clock::now();
+	for (auto it = closingConnections_.begin(); it != closingConnections_.end();)
+	{
+		IClientConnection* conn = *it;
+		const bool finished = conn->isGracefulCloseFinished();
+		if (!finished && now < conn->deleteDeadline())
+		{
+			++it;
+			continue;
+		}
+		if (!finished)
+		{
+			debug(LOG_NET, "Connection %p was not closed by the other side in time", static_cast<void*>(conn));
+		}
+		it = closingConnections_.erase(it);
+		delete conn;
+	}
+}
+
+PendingWritesManager::ConnectionThreadWriteMap::iterator PendingWritesManager::finishWrites(ConnectionThreadWriteMap::iterator it)
+{
+	IClientConnection* conn = it->first;
+	const auto next = pendingWrites_.erase(it);
+	if (conn->deleteLaterRequested())
+	{
+		finishClose(conn);
+	}
+	return next;
+}
+
+PendingWritesManager::ConnectionThreadWriteMap::iterator PendingWritesManager::failWrites(ConnectionThreadWriteMap::iterator it, const std::error_code& ec)
+{
+	IClientConnection* conn = it->first;
+	const auto errMsg = ec.message();
+	debug(LOG_NET, "Connection %p is broken, dropping %zu unsent bytes: %s", static_cast<void*>(conn), it->second.size(), errMsg.c_str());
+	const auto next = pendingWrites_.erase(it);
+	if (conn->deleteLaterRequested())
+	{
+		delete conn;
+	}
+	else
+	{
+		conn->setWriteErrorCode(ec);
+	}
+	return next;
+}
+
 void PendingWritesManager::populateWritableSet(IDescriptorSet& writableSet)
 {
+	const auto now = std::chrono::steady_clock::now();
+	constexpr auto REMAINING_TIME_TO_CHECK = CLOSE_TIMEOUT - SEND_AFTER_CLOSED_BY_OTHER_SIDE_TIMEOUT;
 	for (auto it = pendingWrites_.begin(); it != pendingWrites_.end();)
 	{
-		const auto& pendingConnWrite = *it;
-		if (!pendingConnWrite.second.empty())
+		if (it->second.empty())
 		{
-			writableSet.add(pendingConnWrite.first);
-			++it;
+			ASSERT(false, "Empty buffer for pending socket writes"); // This shouldn't happen!
+			it = finishWrites(it);
+		}
+		else if (it->first->deleteLaterRequested() && now >= it->first->deleteDeadline())
+		{
+			it = failWrites(it, std::make_error_code(std::errc::timed_out));
+		}
+		else if (it->first->deleteLaterRequested() && it->first->deleteDeadline() - now < REMAINING_TIME_TO_CHECK && it->first->isClosedByOtherSide())
+		{
+			it = failWrites(it, std::make_error_code(std::errc::connection_reset));
+		}
+		else if (!writableSet.add(it->first))
+		{
+			// Can't be polled, so it would never be written to
+			it = failWrites(it, std::make_error_code(std::errc::bad_file_descriptor));
 		}
 		else
 		{
-			ASSERT(false, "Empty buffer for pending socket writes"); // This shouldn't happen!
-			IClientConnection* conn = pendingConnWrite.first;
-			it = pendingWrites_.erase(it);
-			if (conn->deleteLaterRequested())
-			{
-				delete conn;
-			}
+			++it;
 		}
 	}
 }
@@ -147,12 +258,15 @@ void PendingWritesManager::threadImplFunction()
 	while (!stopRequested_)
 	{
 		static constexpr std::chrono::milliseconds WRITABLE_CHECK_TIMEOUT{ 50 };
+		updateClosingConnections();
 		// Check if we can write to some connections.
 		writableSet_->clear();
 		populateWritableSet(*writableSet_);
 		ASSERT(!writableSet_->empty() || pendingWrites_.empty(), "writableSet must not be empty if there are pending writes.");
 
 		const auto checkWritableRes = checkConnectionsWritable(*writableSet_, WRITABLE_CHECK_TIMEOUT);
+		// Retry right away if polling has timed out, or if any progress is made below
+		bool shouldRetryNow = checkWritableRes.has_value() && checkWritableRes.value() == 0;
 
 		if (checkWritableRes.has_value() && checkWritableRes.value() != 0)
 		{
@@ -165,32 +279,14 @@ void PendingWritesManager::threadImplFunction()
 				ConnectionWriteQueue& writeQueue = currentIt->second;
 				ASSERT(!writeQueue.empty(), "writeQueue[sock] must not be empty.");
 
-				auto isSetResult = writableSet_->isSet(conn);
+				const auto isSetResult = writableSet_->isSet(conn);
 				if (!isSetResult.has_value())
 				{
 					// Poll returned some fatal error state for the connection
-					switch (isSetResult.error())
-					{
-					case IDescriptorSet::ErroredState::InvalidConn:
-						// Connection is somehow invalid?
-						debug(LOG_ERROR, "Socket error: PollInvalidConn?");
-						conn->setWriteErrorCode(make_network_error_code(EBADF));
-						break;
-					case IDescriptorSet::ErroredState::Error:
-						debug(LOG_INFO, "Socket error: PollError");
-						conn->setWriteErrorCode(make_network_error_code(EBADF));
-						break;
-					case IDescriptorSet::ErroredState::HangUp:
-						debug(LOG_NET, "Socket error: PollHangUp");
-						conn->setWriteErrorCode(make_network_error_code(ECONNRESET));
-						break;
-					}
-
-					pendingWrites_.erase(currentIt);  // Connection broken, don't try writing to it again.
-					if (conn->deleteLaterRequested())
-					{
-						delete conn;
-					}
+					const bool isInvalid = isSetResult.error() == IDescriptorSet::ErroredState::InvalidConn;
+					debug(isInvalid ? LOG_ERROR : LOG_NET, "Polling connection %p failed: state %d", static_cast<void*>(conn), static_cast<int>(isSetResult.error()));
+					failWrites(currentIt, std::make_error_code(isInvalid ? std::errc::bad_file_descriptor : std::errc::connection_reset));
+					shouldRetryNow = true;
 					continue;
 				}
 
@@ -201,61 +297,53 @@ void PendingWritesManager::threadImplFunction()
 
 				// Write data.
 				const auto retSent = conn->sendImpl(writeQueue);
-				if (retSent.has_value())
+				if (!retSent.has_value())
 				{
-					// Erase as much data as written.
-					ASSERT(retSent.value() >= 0 && static_cast<size_t>(retSent.value()) <= writeQueue.size(),
-						"sendImpl reported %zd bytes sent, but the write queue only holds %zu", static_cast<ssize_t>(retSent.value()), writeQueue.size());
-					size_t sentCount = (retSent.value() >= 0) ? static_cast<size_t>(retSent.value()) : 0;
-					if (sentCount > writeQueue.size())
+					// NOTE: Don't check `connectionStatus()` here. A broken connection with unread data still looks open.
+					if (!conn->isValid() || !isTransientSendError(retSent.error()))
 					{
-						sentCount = writeQueue.size();
+						failWrites(currentIt, retSent.error());  // Connection broken, don't try writing to it again.
+						shouldRetryNow = true;
 					}
-					writeQueue.erase(writeQueue.begin(), writeQueue.begin() + sentCount);
-					if (writeQueue.empty())
-					{
-						pendingWrites_.erase(currentIt);  // Nothing left to write, delete from pending list.
-						if (conn->deleteLaterRequested())
-						{
-							delete conn;
-						}
-					}
+					continue;
 				}
-				else
+
+				// Erase as much data as written.
+				ASSERT(retSent.value() >= 0 && static_cast<size_t>(retSent.value()) <= writeQueue.size(),
+					"sendImpl reported %zd bytes sent, but the write queue only holds %zu", static_cast<ssize_t>(retSent.value()), writeQueue.size());
+				size_t sentCount = (retSent.value() >= 0) ? static_cast<size_t>(retSent.value()) : 0;
+				if (sentCount > writeQueue.size())
 				{
-					if (retSent.error() == std::errc::interrupted)
-					{
-						// Not an actual error, just try to send again later
-						continue;
-					}
-					const auto connStatus = conn->connectionStatus();
-					if (!conn->isValid() || !connStatus.has_value()) // Check if the connection is still open
-					{
-						if (!connStatus.has_value())
-						{
-							const auto errMsg = connStatus.error().message();
-							debug(LOG_NET, "Socket error: %s", errMsg.c_str());
-							conn->setWriteErrorCode(connStatus.error());
-						}
-						else
-						{
-							debug(LOG_NET, "Socket error: connection is not valid");
-							conn->setWriteErrorCode(make_network_error_code(ECONNRESET));
-						}
-						pendingWrites_.erase(currentIt);  // Connection broken, don't try writing to it again.
-						if (conn->deleteLaterRequested())
-						{
-							delete conn;
-						}
-					}
+					sentCount = writeQueue.size();
+				}
+				shouldRetryNow |= sentCount > 0;
+				writeQueue.erase(writeQueue.begin(), writeQueue.begin() + sentCount);
+				if (writeQueue.empty())
+				{
+					finishWrites(currentIt);  // Nothing left to write, delete from pending list.
 				}
 			}
 		}
 		if (pendingWrites_.empty())
 		{
 			// Nothing to do, expect to wait.
+			const bool isClosing = !closingConnections_.empty();
 			wzMutexUnlock(mtx_);
-			wzSemaphoreWait(sema_);
+			if (isClosing)
+			{
+				wzSemaphoreWaitTimeout(sema_, CLOSING_CHECK_INTERVAL_MS);
+			}
+			else
+			{
+				wzSemaphoreWait(sema_);
+			}
+			wzMutexLock(mtx_);
+		}
+		else if (!shouldRetryNow)
+		{
+			// Don't spin (GNS connections are always writable, even if their send buffer is full)
+			wzMutexUnlock(mtx_);
+			wzSemaphoreWaitTimeout(sema_, NO_PROGRESS_RETRY_DELAY_MS);
 			wzMutexLock(mtx_);
 		}
 	}
@@ -283,26 +371,28 @@ void PendingWritesManager::safeDispose(IClientConnection* conn)
 		auto connProvider = conn->connProvider_.lock();
 		ASSERT(connProvider != nullptr, "IClientConnection::connProvider_ has gone away before safeDispose!");
 
-		// Need a `const_cast` to make the `unordered_map` work with `const` key type.
-		if (pendingWrites_.count(const_cast<IClientConnection*>(conn)) != 0)
+		if (stopRequested_ || sema_ == nullptr)
 		{
-			// Wait until the data is written, then delete the socket (on the writer thread).
-			// The connection provider must drop its references to it first.
-			if (connProvider)
-			{
-				connProvider->detachConnection(conn);
-			}
-			conn->requestDeleteLater();
-		}
-		else
-		{
-			// Notify the owning connection provider to properly dispose of the connection object.
+			// There's no thread to finish closing the connection
+			pendingWrites_.erase(conn);
 			if (connProvider)
 			{
 				connProvider->disposeConnection(conn);
 			}
-			// Delete the socket and destroy the connection right away.
 			delete conn;
+			return;
+		}
+
+		// The writer thread may delete the connection, so the connection provider must drop its references to it first
+		if (connProvider)
+		{
+			connProvider->detachConnection(conn);
+		}
+		conn->requestDeleteLater(std::chrono::steady_clock::now() + CLOSE_TIMEOUT);
+		if (pendingWrites_.count(conn) == 0)
+		{
+			finishClose(conn);
+			wzSemaphorePost(sema_); // The thread may be waiting without a timeout
 		}
 	});
 }

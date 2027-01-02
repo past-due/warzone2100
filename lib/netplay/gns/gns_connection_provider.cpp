@@ -302,11 +302,11 @@ void GNSConnectionProvider::ServerConnectionStateChanged(SteamNetConnectionStatu
 	}
 	case k_ESteamNetworkingConnectionState_ClosedByPeer:
 		debug(LOG_ERROR, "Connection closed by peer: %u", pInfo->m_hConn);
-		connProvider->disposeConnectionImpl(pInfo->m_hConn);
+		connProvider->connectionLost(pInfo->m_hConn);
 		break;
 	case k_ESteamNetworkingConnectionState_ProblemDetectedLocally:
 		debug(LOG_ERROR, "Connection closed, problem detected locally: %u", pInfo->m_hConn);
-		connProvider->disposeConnectionImpl(pInfo->m_hConn);
+		connProvider->connectionLost(pInfo->m_hConn);
 		break;
 	default:
 		break;
@@ -331,11 +331,11 @@ void GNSConnectionProvider::ClientConnectionStateChanged(SteamNetConnectionStatu
 		break;
 	case k_ESteamNetworkingConnectionState_ClosedByPeer:
 		debug(LOG_WARNING, "Connection closed by peer: %u", pInfo->m_hConn);
-		connProvider->disposeConnectionImpl(pInfo->m_hConn);
+		connProvider->connectionLost(pInfo->m_hConn);
 		break;
 	case k_ESteamNetworkingConnectionState_ProblemDetectedLocally:
 		debug(LOG_ERROR, "Connection closed, problem detected locally: %u", pInfo->m_hConn);
-		connProvider->disposeConnectionImpl(pInfo->m_hConn);
+		connProvider->connectionLost(pInfo->m_hConn);
 		break;
 	default:
 		break;
@@ -415,6 +415,30 @@ void GNSConnectionProvider::detachConnection(IClientConnection* conn)
 	{
 		activeClients_.erase(it);
 	}
+}
+
+void GNSConnectionProvider::connectionLost(HSteamNetConnection hConn)
+{
+	GNSClientConnection* conn = nullptr;
+	{
+		std::unique_lock lock(activeClientsMtx_);
+		const auto it = activeClients_.find(hConn);
+		if (it != activeClients_.end())
+		{
+			conn = it->second;
+		}
+	}
+	if (!conn)
+	{
+		disposeConnectionImpl(hConn); // Not accepted yet, or disposed of already
+		return;
+	}
+	// NOTE: Closing the GNS handle would discard unread messages, so that's left to the owner of the connection.
+	if (const auto pwm = PendingWritesManagerMap::instance().find(type()))
+	{
+		pwm->clearPendingWrites(conn);
+	}
+	conn->setDisconnected();
 }
 
 void GNSConnectionProvider::disposeConnectionImpl(HSteamNetConnection hConn)

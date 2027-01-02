@@ -192,8 +192,23 @@ public:
 	virtual net::result<void> connectionStatus() const = 0;
 
 	/// <summary>
+	/// Tell the other side that nothing else will be sent, without discarding anything that is still on its way.
+	/// Called by `PendingWritesManager` once all pending writes of a closed connection were sent.
+	/// </summary>
+	virtual void beginGracefulClose() = 0;
+	/// <summary>
+	/// Whether the connection can be destroyed without losing data that can still be delivered.
+	/// May discard incoming data.
+	/// </summary>
+	virtual bool isGracefulCloseFinished() = 0;
+	/// <summary>
+	/// Whether the other side has closed the connection too, or it's broken. May discard incoming data.
+	/// </summary>
+	virtual bool isClosedByOtherSide() = 0;
+
+	/// <summary>
 	/// Close the connection and dispose of it, i.e. schedules the socket
-	/// to be closed and destroyed later (after all the pending data has been sent).
+	/// to be closed and destroyed later (after all the pending data has been delivered, or a timeout).
 	///
 	/// WARNING: do not use the connection object after calling this method!
 	/// It will eventually be deleted by `PendingWritesManager` after making sure
@@ -206,9 +221,16 @@ public:
 		return deleteLater_;
 	}
 
-	void requestDeleteLater()
+	void requestDeleteLater(std::chrono::steady_clock::time_point deadline)
 	{
 		deleteLater_ = true;
+		deleteDeadline_ = deadline;
+	}
+
+	// Only valid after `requestDeleteLater()`
+	std::chrono::steady_clock::time_point deleteDeadline() const
+	{
+		return deleteDeadline_;
 	}
 
 	virtual void setConnectedTimeout(std::chrono::milliseconds timeout) = 0;
@@ -263,5 +285,6 @@ private:
 	std::unique_ptr<ICompressionAdapter> compressionAdapter_;
 	std::unique_ptr<IDescriptorSet> readAllDescriptorSet_;
 	bool deleteLater_ = false;
+	std::chrono::steady_clock::time_point deleteDeadline_;
 	bool isCompressed_ = false;
 };

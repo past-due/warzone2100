@@ -23,6 +23,7 @@
 
 #include <chrono>
 #include <memory>
+#include <system_error>
 #include <unordered_map>
 #include <vector>
 #include <stdint.h>
@@ -76,7 +77,11 @@ public:
 	PendingWritesManager(PendingWritesManager&&) = delete;
 
 	void initialize(WzConnectionProvider& connProvider);
-	void deinitialize();
+	/// <summary>
+	/// Stop the writer thread.
+	/// Waits until `drainDeadline` at most for closed connections to deliver their remaining data.
+	/// </summary>
+	void deinitialize(std::chrono::steady_clock::time_point drainDeadline = {});
 
 	template <typename Fn>
 	void executeUnderLock(Fn&& fn)
@@ -121,9 +126,8 @@ public:
 	/// <summary>
 	/// Safely (in a thread-safe manner) dispose of a connection, which may have a registered pending write attached:
 	///
-	/// If the connection has a pending write, this method marks it as "needs to be disposed of",
-	/// and it will be cleaned up at the next available opportunity.
-	/// Otherwise, the connection object will be destroyed right away.
+	/// The connection is destroyed right away if that can't discard any sent data.
+	/// Otherwise, the writer thread does that later (after a timeout at the latest).
 	///
 	/// WARNING: don't use `conn` object after calling this function. It will eventually be destroyed!
 	/// </summary>
@@ -137,10 +141,20 @@ private:
 	friend int pendingWritesThreadFunction(void*);
 
 	void threadImplFunction();
+	bool hasClosingConnections() const;
+	// Delete a closed connection without pending writes, or move it to `closingConnections_`.
+	void finishClose(IClientConnection* conn);
+	void updateClosingConnections();
 	net::result<int> checkConnectionsWritable(IDescriptorSet& writableSet, std::chrono::milliseconds timeout);
 	void populateWritableSet(IDescriptorSet& writableSet);
+	// Remove a connection with nothing left to write. Returns the iterator to the next one.
+	ConnectionThreadWriteMap::iterator finishWrites(ConnectionThreadWriteMap::iterator it);
+	// Remove a broken connection (later writes to it fail with `ec`). Returns the iterator to the next one.
+	ConnectionThreadWriteMap::iterator failWrites(ConnectionThreadWriteMap::iterator it, const std::error_code& ec);
 
 	ConnectionThreadWriteMap pendingWrites_;
+	// Closed connections without pending writes, oldest first
+	std::vector<IClientConnection*> closingConnections_;
 	mutable WZ_MUTEX* mtx_ = nullptr;
 	WZ_SEMAPHORE* sema_ = nullptr;
 	WZ_THREAD* thread_ = nullptr;

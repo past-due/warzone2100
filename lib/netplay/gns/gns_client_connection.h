@@ -57,7 +57,11 @@ public:
 	virtual net::result<ssize_t> recvImpl(char* dst, size_t maxSize) override;
 
 	virtual void setReadReady(bool /*ready*/) override { /* no-op */ }
-	virtual bool readReady() const override { return !pendingMessagesToRead_.empty(); }
+	// NOTE: A disconnected connection is always ready, so that reading from it reports the disconnect.
+	virtual bool readReady() const override
+	{
+		return !pendingMessagesToRead_.empty() || disconnected_ || (isCompressed() && !compressionAdapter().decompressionNeedInput());
+	}
 
 	virtual void useNagleAlgorithm(bool enable) override;
 	virtual std::string textAddress() const override;
@@ -65,11 +69,16 @@ public:
 	virtual bool isValid() const override;
 	virtual net::result<void> connectionStatus() const override;
 
+	virtual void beginGracefulClose() override;
+	virtual bool isGracefulCloseFinished() override;
+	virtual bool isClosedByOtherSide() override;
+
 	virtual void setConnectedTimeout(std::chrono::milliseconds timeout) override;
 
 	HSteamNetConnection connectionHandle() const { return conn_; }
 	size_t pendingBytes() const { return pendingBytes_; }
 	size_t pendingMessageCount() const { return pendingMessagesToRead_.size(); }
+	bool disconnected() const { return disconnected_; }
 
 private:
 
@@ -82,6 +91,8 @@ private:
 	// Reset internal GNS connection handle to an invalid state.
 	// Post-effect: `isValid() == false`.
 	void expireConnectionHandle();
+	// Mark the connection as closed by the other side, or lost. Received messages can still be read.
+	void setDisconnected() { disconnected_ = true; }
 	// Update the reference to the owning poll group. This will be called by `GNSConnectionPollGroup::add/remove()`.
 	void setPollGroup(GNSConnectionPollGroup* pollGroup) { pollGroup_ = pollGroup; }
 	GNSConnectionPollGroup* getPollGroup() const { return pollGroup_; }
@@ -92,6 +103,7 @@ private:
 	size_t currentMsgReadPos_ = 0;
 	size_t pendingBytes_ = 0;
 	bool useNagle_ = true;
+	bool disconnected_ = false;
 	GNSConnectionPollGroup* pollGroup_ = nullptr;
 };
 

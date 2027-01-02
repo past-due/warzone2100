@@ -55,12 +55,16 @@ GNSClientConnection::~GNSClientConnection()
 	// This is a best-effort attempt to flush the connection before closing it.
 	// If it fails, we can still close the connection.
 	flushPendingMessages();
-	ASSERT(networkInterface_->CloseConnection(conn_, 0, nullptr, true) == true, "Failed to close client connection properly");
+	if (!networkInterface_->CloseConnection(conn_, 0, nullptr, true))
+	{
+		// Closing the listen socket closes all connections accepted on it
+		debug(LOG_NET, "Connection %u is closed already", conn_);
+	}
 }
 
 net::result<ssize_t> GNSClientConnection::sendImpl(const std::vector<uint8_t>& data)
 {
-	ASSERT_OR_RETURN(tl::make_unexpected(make_gns_error_code(EINVAL)), isValid(), "Invalid GNS client connection handle");
+	ASSERT_OR_RETURN(tl::make_unexpected(make_network_error_code(EINVAL)), isValid(), "Invalid GNS client connection handle");
 
 	int sendFlags = k_nSteamNetworkingSend_Reliable;
 	if (!useNagle_)
@@ -80,8 +84,19 @@ net::result<ssize_t> GNSClientConnection::sendImpl(const std::vector<uint8_t>& d
 
 net::result<ssize_t> GNSClientConnection::recvImpl(char* dst, size_t maxSize)
 {
-	ASSERT_OR_RETURN(tl::make_unexpected(make_gns_error_code(EINVAL)), isValid(), "Invalid GNS client connection handle");
+	ASSERT_OR_RETURN(tl::make_unexpected(make_network_error_code(EINVAL)), isValid(), "Invalid GNS client connection handle");
 	ASSERT_OR_RETURN(0, readReady(), "No data to read from the connection");
+
+	if (pendingMessagesToRead_.empty())
+	{
+		// Disconnected, but the poll group may not have fetched all of the messages
+		SteamNetworkingMessage_t* msg = nullptr;
+		if (networkInterface_->ReceiveMessagesOnConnection(conn_, &msg, 1) != 1 || msg == nullptr)
+		{
+			return tl::make_unexpected(make_gns_error_code(k_EResultRemoteDisconnect));
+		}
+		enqueueMessage(msg);
+	}
 
 	size_t currentProcessedSize = 0;
 	while (!pendingMessagesToRead_.empty() && currentProcessedSize < maxSize)
@@ -169,6 +184,43 @@ net::result<void> GNSClientConnection::connectionStatus() const
 		return tl::make_unexpected(make_gns_error_code(k_EResultNoConnection));
 	}
 	return {};
+}
+
+void GNSClientConnection::beginGracefulClose()
+{
+	if (isValid())
+	{
+		networkInterface_->FlushMessagesOnConnection(conn_);
+	}
+}
+
+bool GNSClientConnection::isGracefulCloseFinished()
+{
+	SteamNetConnectionRealTimeStatus_t status;
+	if (!isValid() || networkInterface_->GetConnectionRealTimeStatus(conn_, &status, 0, nullptr) != k_EResultOK)
+	{
+		return true;
+	}
+	return status.m_eState != k_ESteamNetworkingConnectionState_Connected
+		|| (status.m_cbPendingReliable == 0 && status.m_cbSentUnackedReliable == 0);
+}
+
+bool GNSClientConnection::isClosedByOtherSide()
+{
+	SteamNetConnectionRealTimeStatus_t status;
+	if (!isValid() || networkInterface_->GetConnectionRealTimeStatus(conn_, &status, 0, nullptr) != k_EResultOK)
+	{
+		return true;
+	}
+	switch (status.m_eState)
+	{
+	case k_ESteamNetworkingConnectionState_Connecting:
+	case k_ESteamNetworkingConnectionState_FindingRoute:
+	case k_ESteamNetworkingConnectionState_Connected:
+		return false;
+	default:
+		return true;
+	}
 }
 
 void GNSClientConnection::setConnectedTimeout(std::chrono::milliseconds timeout)

@@ -99,10 +99,12 @@ private:
 	static void ServerConnectionStateChanged(SteamNetConnectionStatusChangedCallback_t* pInfo);
 	static void ClientConnectionStateChanged(SteamNetConnectionStatusChangedCallback_t* pInfo);
 
-	// Generic cleanup routine for failed client connections (i.e., those that
-	// have transitioned into some failure state).
+	// Used by the server/client connection state change callbacks for connections that were closed by the other side,
+	// or have failed. The owner can still read received messages, and has to close the connection.
+	void connectionLost(HSteamNetConnection hConn);
+
+	// Generic cleanup routine for client connections.
 	//
-	// Used by the server/client connection state change callbacks.
 	// It is responsible for performing various cleanup actions:
 	// * Remove any pending writes for this connection
 	// * Flush any outstanding messages that are waiting to be sent in the internal GNS queue

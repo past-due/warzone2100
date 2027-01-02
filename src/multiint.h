@@ -92,6 +92,9 @@ private:
 	}
 };
 
+// Tell the other players that we are leaving, if in a lobby
+void sendLeavingLobbyMsgsOnShutdown();
+
 struct WzMultiButton : public W_BUTTON
 {
 	WzMultiButton() : W_BUTTON() {}

@@ -79,6 +79,10 @@ net::result<int> GNSConnectionPollGroup::checkConnectionsReadable(std::chrono::m
 		{
 			continue;
 		}
+		if (conn->disconnected())
+		{
+			readyConns_.emplace(it.first);
+		}
 		while (conn->pendingBytes() < MAX_PENDING_BYTES_PER_CONN && conn->pendingMessageCount() < MAX_PENDING_MESSAGES_PER_CONN)
 		{
 			SteamNetworkingMessage_t* msg = nullptr;

@@ -105,6 +105,18 @@ std::error_condition GenericSystemErrorCategory::default_error_condition(int ev)
 {
 	// Try to map the raw error values either to POSIX or Windows error codes (depending on the OS).
 	// The default system category should capture them all well.
+#if defined(WZ_OS_WIN)
+	// Except for Winsock errors, which not all standard libraries map to POSIX ones.
+	switch (ev)
+	{
+	case WSAEINTR:       return std::errc::interrupted;
+	case WSAEWOULDBLOCK: return std::errc::operation_would_block;
+	case WSAENOBUFS:     return std::errc::no_buffer_space;
+	case WSAECONNRESET:  return std::errc::connection_reset;
+	case WSAETIMEDOUT:   return std::errc::timed_out;
+	default:             break;
+	}
+#endif
 	return std::system_category().default_error_condition(ev);
 }
 

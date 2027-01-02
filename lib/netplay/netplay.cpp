@@ -117,8 +117,8 @@ constexpr size_t NET_BUFFER_SIZE = (MaxMsgSize * 8);	// Would be 256K
 
 // ////////////////////////////////////////////////////////////////////////
 // Function prototypes
-static void NETplayerCloseSocket(UDWORD index, bool quietSocketClose);
-static void NETplayerLeaving(UDWORD player, bool quietSocketClose = false);		// Cleanup sockets on player leaving (nicely).
+static void NETplayerCloseSocket(UDWORD index);
+static void NETplayerLeaving(UDWORD player);		// Cleanup sockets on player leaving (nicely).
 static void NETplayerDropped(UDWORD player);		// Broadcast NET_PLAYER_DROPPED & cleanup
 static void NETallowJoining();
 static void NETfixPlayerCount();
@@ -351,6 +351,15 @@ struct KickedConnection
 };
 static std::vector<KickedConnection> NET_kickedConnections;
 #define KICKED_CONNECTION_CLOSE_DELAY std::chrono::milliseconds(1000)
+
+struct LostConnection
+{
+	optional<std::chrono::steady_clock::time_point> readUntil;	///< Set after reading from it.
+	bool readEnded = false;
+};
+// Set if the connected_bsocket is broken, or was closed by the client (host only)
+static std::array<optional<LostConnection>, MAX_CONNECTED_PLAYERS> NET_lostConnections;
+static constexpr std::chrono::milliseconds LOST_CONNECTION_READ_TIMEOUT{ 2000 };
 
 static std::shared_ptr<netlobby::LobbyServerHostingHandlerProtocol> lobbyHostingHandler;
 static PlayerManagementRecord playerManagementRecord;
@@ -598,9 +607,11 @@ bool NETsetAsyncJoinApprovalResult(const std::string& uniqueJoinID, AsyncJoinApp
 
 // *********** Socket with buffer that read NETMSGs ******************
 
-static size_t NET_fillBuffer(IClientConnection** pSocket, IConnectionPollGroup* pSocketSet, uint8_t *bufstart, int bufsize)
+// Sets connectionEnded if there's nothing left to read. Clients have closed the connection then, but the host hasn't.
+static size_t NET_fillBuffer(IClientConnection** pSocket, IConnectionPollGroup* pSocketSet, uint8_t *bufstart, int bufsize, bool& connectionEnded)
 {
 	IClientConnection* socket = *pSocket;
+	connectionEnded = false;
 
 	if (!socket->readReady())
 	{
@@ -634,6 +645,11 @@ static size_t NET_fillBuffer(IClientConnection** pSocket, IConnectionPollGroup* 
 		}
 
 		// an error occurred, or the remote host has closed the connection.
+		connectionEnded = true;
+		if (NetPlay.isHost)
+		{
+			return 0;
+		}
 		if (pSocketSet != nullptr)
 		{
 			pSocketSet->remove(socket);
@@ -1059,68 +1075,65 @@ bool NETplayerHasConnection(uint32_t index)
 }
 
 /**
- * @note Connection dropped. Handle it gracefully.
+ * @note A client's connection is broken, or was closed by the client.
+ * NETrecvNet() drops the player after processing all received messages, which may end with NET_PLAYER_LEAVING.
  * \param index
+ * \param readEnded there is nothing left to read from the connection
  */
-static void NETplayerClientsDisconnect(const std::set<uint32_t>& indexes)
+static void NETplayerConnectionLost(uint32_t index, bool readEnded)
 {
-	if (!NetPlay.isHost)
-	{
-		ASSERT(false, "Host only routine detected for client!");
-		return;
-	}
-
-	if (indexes.empty())
+	ASSERT_HOST_ONLY(return);
+	ASSERT_OR_RETURN(, index < MAX_CONNECTED_PLAYERS, "Invalid player index: %" PRIu32, index);
+	if (!connected_bsocket[index])
 	{
 		return;
 	}
 
-	// 1.) Do a pass just closing the sockets (in case multiple players involved)
-	std::vector<uint32_t> playersActuallyDisconnected;
+	auto& lostConnection = NET_lostConnections[index];
+	if (!lostConnection.has_value())
+	{
+		debug(LOG_NET, "Lost the connection to player (%u), socket %p", index, static_cast<void *>(connected_bsocket[index]));
+		lostConnection = LostConnection();
+	}
+	if (readEnded && !lostConnection->readEnded)
+	{
+		server_socket_set->remove(connected_bsocket[index]);
+		lostConnection->readEnded = true;
+	}
+}
+
+static void NETplayerConnectionsLost(const std::set<uint32_t>& indexes)
+{
 	for (auto index : indexes)
 	{
-		if (index >= MAX_CONNECTED_PLAYERS)
-		{
-			ASSERT(index < MAX_CONNECTED_PLAYERS, "Invalid player index: %" PRIu32, index);
-			continue;
-		}
-
-		if (connected_bsocket[index])
-		{
-			debug(LOG_NET, "Player (%u) has left unexpectedly, closing socket %p", index, static_cast<void *>(connected_bsocket[index]));
-
-			NETplayerCloseSocket(index, false);
-			playersActuallyDisconnected.push_back(index);
-		}
-		else
-		{
-			debug(LOG_ERROR, "Player (%u) has left unexpectedly - but socket already closed?", index);
-		}
+		NETplayerConnectionLost(index, false);
 	}
+}
 
-	// 2.) Notify other players about which players were disconnected
-	for (auto index : playersActuallyDisconnected)
+// Stop reading from lost connections which are invalid, or haven't ended in time.
+// NOTE: Call this after reading, as a lot of time may have passed since the connection was lost (ex. while loading a level).
+static void NETcheckLostConnections()
+{
+	const auto now = std::chrono::steady_clock::now();
+	for (uint32_t i = 0; i < MAX_CONNECTED_PLAYERS; ++i)
 	{
-		if (index >= MAX_CONNECTED_PLAYERS)
+		auto& lostConnection = NET_lostConnections[i];
+		if (!lostConnection.has_value() || !connected_bsocket[i])
 		{
 			continue;
 		}
-
-		NETplayerLeaving(index, true);
-
-		NETlogEntry("Player has left unexpectedly.", SYNC_FLAG, index);
-		// Announce to the world. This was really icky, because we may have been calling the send
-		// function recursively. We really ought to have had a send queue, and now we finally do...
-		if (ingame.localJoiningInProgress)  // Only if game hasn't actually started yet.
+		if (!lostConnection->readUntil.has_value())
 		{
-			auto w = NETbeginEncode(NETbroadcastQueue(), NET_PLAYER_DROPPED);
-			NETuint32_t(w, index);
-			NETend(w);
+			lostConnection->readUntil = now + LOST_CONNECTION_READ_TIMEOUT;
+		}
+		if (now >= lostConnection->readUntil.value() || !connected_bsocket[i]->isValid())
+		{
+			NETplayerConnectionLost(i, true);
 		}
 	}
 }
 
-static void NETplayerCloseSocket(UDWORD index, bool quietSocketClose)
+static void NETplayerCloseSocket(UDWORD index)
 {
 	ASSERT_OR_RETURN(, index < MAX_CONNECTED_PLAYERS, "Invalid index: %" PRIu32, index);
 	if (connected_bsocket[index])
@@ -1132,6 +1145,7 @@ static void NETplayerCloseSocket(UDWORD index, bool quietSocketClose)
 		server_socket_set->remove(connected_bsocket[index]);
 		connected_bsocket[index]->close();
 		connected_bsocket[index] = nullptr;
+		NET_lostConnections[index].reset();
 	}
 	else
 	{
@@ -1146,11 +1160,11 @@ static void NETplayerCloseSocket(UDWORD index, bool quietSocketClose)
  *       message), we clean up the socket that we used.
  * \param index
  */
-static void NETplayerLeaving(UDWORD index, bool quietSocketClose)
+static void NETplayerLeaving(UDWORD index)
 {
 	ASSERT_OR_RETURN(, index < MAX_CONNECTED_PLAYERS, "Invalid index: %" PRIu32, index);
 	bool previousPlayersShouldCheckReadyValue = multiplayPlayersShouldCheckReady();
-	NETplayerCloseSocket(index, quietSocketClose);
+	NETplayerCloseSocket(index);
 	sync_counter.left++;
 	bool wasSpectator = NetPlay.players[index].isSpectator;
 	MultiPlayerLeave(index);		// more cleanup
@@ -1213,6 +1227,18 @@ static void NETplayerDropped(UDWORD index)
 	NETsetPlayerConnectionStatus(CONNECTIONSTATUS_PLAYER_DROPPED, id);
 }
 
+// NOTE: Call this after processing all messages received from the player.
+static void NETdropLostConnection(uint32_t index)
+{
+	debug(LOG_INFO, "Player, (player %u) seems to have dropped/disconnected.", index);
+	NETlogEntry("Player has left unexpectedly.", SYNC_FLAG, index);
+	connected_bsocket[index]->close();
+	connected_bsocket[index] = nullptr;
+	NET_lostConnections[index].reset();
+	NetPlay.players[index].heartbeat = false; // mark client as dead
+	NETplayerDropped(index);
+}
+
 /**
  * @note Cleanup for when a player is kicked.
  * \param index
@@ -1235,6 +1261,7 @@ void NETplayerKicked(UDWORD index, bool quiet)
 			server_socket_set->remove(connected_bsocket[index]);
 			NET_kickedConnections.push_back({connected_bsocket[index], std::chrono::steady_clock::now() + KICKED_CONNECTION_CLOSE_DELAY});
 			connected_bsocket[index] = nullptr;
+			NET_lostConnections[index].reset();
 		}
 	}
 	NETplayerLeaving(index);		// need to close socket for the player that left.
@@ -1585,6 +1612,7 @@ int NETclose()
 			connected_bsocket[i]->close();
 			connected_bsocket[i] = nullptr;
 		}
+		NET_lostConnections[i].reset();
 		NET_DestroyPlayer(i, true);
 	}
 
@@ -1688,7 +1716,7 @@ void NETsendProcessDelayedActions()
 		return;
 	}
 
-	// "consume" the netSendPendingDisconnectPlayerIndexes up-front, and do *not* reference it again (as NETplayerClientsDisconnect may lead to calls that mutate it)
+	// "consume" the netSendPendingDisconnectPlayerIndexes up-front, and do *not* reference it again
 	std::set<uint32_t> pendingDisconnectPlayers = netSendPendingDisconnectPlayerIndexes;
 	netSendPendingDisconnectPlayerIndexes.clear();
 
@@ -1702,7 +1730,7 @@ void NETsendProcessDelayedActions()
 		NETlogEntry("client disconnect?", SYNC_FLAG, player);
 	}
 
-	NETplayerClientsDisconnect(pendingDisconnectPlayers);
+	NETplayerConnectionsLost(pendingDisconnectPlayers);
 }
 
 // ////////////////////////////////////////////////////////////////////////
@@ -1743,6 +1771,10 @@ bool NETsend(NETQUEUE queue, NetMessage const& message)
 		for (player = firstPlayer; player <= lastPlayer; ++player)
 		{
 			// We are the host, send directly to player.
+			if (!isTmpQueue && NET_lostConnections[player].has_value())
+			{
+				continue;
+			}
 			if (sockets[player] != nullptr && player != queue.exclude)
 			{
 				const auto& rawData = message.rawData();
@@ -1905,12 +1937,12 @@ void NETflush()
 			}
 		}
 		// Gracefully handle disconnected players.
-		NETplayerClientsDisconnect(invalidPlayerIndices);
+		NETplayerConnectionsLost(invalidPlayerIndices);
 
 		for (int player = 0; player < MAX_CONNECTED_PLAYERS; ++player)
 		{
 			// We are the host, send directly to player.
-			if (!invalidPlayerIndices.count(player) && connected_bsocket[player] != nullptr)
+			if (!NET_lostConnections[player].has_value() && connected_bsocket[player] != nullptr)
 			{
 				if (!connected_bsocket[player]->flush(&compressedRawLen).has_value())
 				{
@@ -1922,7 +1954,7 @@ void NETflush()
 		}
 
 		// Once again, if any connected client sockets had problems during flush(), consider them disconnected and handle appropriately.
-		NETplayerClientsDisconnect(invalidPlayerIndices);
+		NETplayerConnectionsLost(invalidPlayerIndices);
 
 		for (int player = 0; player < MAX_TMP_SOCKETS; ++player)
 		{
@@ -1974,6 +2006,7 @@ static bool swapPlayerIndexes(uint32_t playerIndexA, uint32_t playerIndexB)
 
 	// Then swap the networking stuff for these slots
 	std::swap(connected_bsocket[playerIndexA], connected_bsocket[playerIndexB]);
+	std::swap(NET_lostConnections[playerIndexA], NET_lostConnections[playerIndexB]);
 	// should be no need to call SocketSet_AddSocket, since should already be in the socket_set
 	NETswapQueues(NETnetQueue(playerIndexA), NETnetQueue(playerIndexB));
 	std::swap(NET_playerKicked[playerIndexA], NET_playerKicked[playerIndexB]);
@@ -3268,28 +3301,37 @@ bool NETrecvNet(NETQUEUE *queue, uint8_t *type)
 			continue;
 		}
 
-		size_t dataLen = NET_fillBuffer(pSocket, pollGroup, buffer, sizeof(buffer));
+		if (NetPlay.isHost && NET_lostConnections[current].has_value() && NET_lostConnections[current]->readEnded)
+		{
+			continue;  // Everything was read already
+		}
+
+		bool connectionEnded = false;
+		size_t dataLen = NET_fillBuffer(pSocket, pollGroup, buffer, sizeof(buffer), connectionEnded);
 		if (dataLen > 0)
 		{
 			// we received some data, add to buffer
 			NETinsertRawData(NETnetQueue(current), buffer, dataLen);
 		}
-		else if (*pSocket == nullptr)
+		else if (connectionEnded)
 		{
-			// If there is a error in NET_fillBuffer() then socket is already invalid.
-			// This means that the player dropped / disconnected for whatever reason.
-			debug(LOG_INFO, "Player, (player %u) seems to have dropped/disconnected.", (unsigned)current);
-
+			// The player left, dropped or disconnected for whatever reason.
 			if (NetPlay.isHost)
 			{
-				// Send message type specifically for dropped / disconnects
-				NETplayerDropped(current);
-				connected_bsocket[current] = nullptr;		// clear their socket
+				NETplayerConnectionLost(current, true);
+			}
+			else
+			{
+				debug(LOG_INFO, "Player, (player %u) seems to have dropped/disconnected.", (unsigned)current);
 			}
 		}
 	}
 
 checkMessages:
+	if (NetPlay.isHost)
+	{
+		NETcheckLostConnections();
+	}
 	for (current = 0; current < MAX_CONNECTED_PLAYERS; ++current)
 	{
 		*queue = NETnetQueue(current);
@@ -3305,6 +3347,10 @@ checkMessages:
 			{
 				return true;  // We couldn't process the message, let the caller deal with it..
 			}
+		}
+		if (NetPlay.isHost && NET_lostConnections[current].has_value() && NET_lostConnections[current]->readEnded)
+		{
+			NETdropLostConnection(current);
 		}
 	}
 
@@ -3927,6 +3973,7 @@ static void NEThostPromoteTempSocketToPermanentPlayerConnection(unsigned int tem
 	tmp_socket[tempSocketIdx] = nullptr;
 	NET_waitingForIndexChangeAckSince[index] = nullopt;
 	NET_playerKicked[index] = false;
+	NET_lostConnections[index].reset();
 	server_socket_set->add(connected_bsocket[index]);
 	NETmoveQueue(NETnetTmpQueue(tempSocketIdx), NETnetQueue(index));
 
@@ -4275,6 +4322,13 @@ static void NETallowJoining()
 				if (sizeReadResult.has_value())
 				{
 					tmp_connectState[i].usedBuffer += sizeReadResult.value();
+				}
+				else if (activeConnProvider && activeConnProvider->type() != ConnectionProviderType::TCP_DIRECT)
+				{
+					// NOTE: TCP connections are left to the timeout further below.
+					debug(LOG_NET, "Client disconnected, freeing temp socket %p (%d)", static_cast<void *>(tmp_socket[i]), __LINE__);
+					NETcloseTempSocket(i);
+					continue;
 				}
 
 				// A 2.3.7 client sends a "list" command first, just drop the connection.
@@ -4779,6 +4833,14 @@ static void NETallowJoining()
 		// note: *not* an "else if" because the condition above may transition the state to ProcessJoin!
 		if (tmp_connectState[i].connectState == TmpSocketInfo::TmpConnectState::ProcessJoin)
 		{
+			// NOTE: Don't check this any earlier, as the temp socket must be kept while waiting for the lobby or an approval.
+			if (!tmp_socket[i]->connectionStatus().has_value())
+			{
+				debug(LOG_NET, "Client disconnected before joining, freeing temp socket %p (%d)", static_cast<void *>(tmp_socket[i]), __LINE__);
+				NETcloseTempSocket(i);
+				continue; // continue to next tmp_socket
+			}
+
 			bool previousPlayersShouldCheckReadyValue = multiplayPlayersShouldCheckReady();
 			optional<uint32_t> tmp = nullopt;
 
@@ -5119,6 +5181,7 @@ bool NEThostGame(const char *SessionName, const char *PlayerName, const Identity
 	for (unsigned i = 0; i < MAX_CONNECTED_PLAYERS; ++i)
 	{
 		connected_bsocket[i] = nullptr;
+		NET_lostConnections[i].reset();
 		NETinitQueue(NETnetQueue(i));
 	}
 

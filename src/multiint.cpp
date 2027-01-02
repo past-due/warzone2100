@@ -3535,6 +3535,26 @@ static void updateInActualHostedLobby(bool value)
 }
 
 ////////////////////////////////////////////////////////////////////////////
+static void sendLeavingLobbyMsgs()
+{
+	if (NetPlay.isHost)
+	{
+		auto w = NETbeginEncode(NETbroadcastQueue(), NET_HOST_DROPPED);
+		NETend(w);
+	}
+	sendLeavingMsg();								// say goodbye
+}
+
+void sendLeavingLobbyMsgsOnShutdown()
+{
+	if (NetPlay.bComms && (NetPlay.isHost || ingame.localJoiningInProgress))
+	{
+		debug(LOG_NET, "Quitting while in a lobby...");
+		sendLeavingLobbyMsgs();
+	}
+}
+
+////////////////////////////////////////////////////////////////////////////
 static void stopJoining(std::shared_ptr<WzTitleUI> parent, LOBBY_ERROR_TYPES errorResult)
 {
 	updateInActualHostedLobby(false);
@@ -3553,9 +3573,7 @@ static void stopJoining(std::shared_ptr<WzTitleUI> parent, LOBBY_ERROR_TYPES err
 	{
 		// annouce we are leaving...
 		debug(LOG_NET, "Host is quitting game...");
-		auto w = NETbeginEncode(NETbroadcastQueue(), NET_HOST_DROPPED);
-		NETend(w);
-		sendLeavingMsg();								// say goodbye
+		sendLeavingLobbyMsgs();
 		NETclose();										// quit running game.
 		ActivityManager::instance().hostLobbyQuit(errorResult);
 		changeTitleUI(wzTitleUICurrent);				// refresh options screen.
@@ -3567,7 +3585,7 @@ static void stopJoining(std::shared_ptr<WzTitleUI> parent, LOBBY_ERROR_TYPES err
 		auto origInGameSide = ingame.side;
 
 		debug(LOG_NET, "Canceling game...");
-		sendLeavingMsg();								// say goodbye
+		sendLeavingLobbyMsgs();
 		NETclose();										// quit running game.
 
 		NET_clearDownloadingWZFiles();

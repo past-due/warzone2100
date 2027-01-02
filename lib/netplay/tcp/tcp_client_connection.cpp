@@ -119,6 +119,12 @@ net::result<void> TCPClientConnection::connectionStatus() const
 	ASSERT_OR_RETURN(tl::make_unexpected(make_network_error_code(EBADF)),
 		isValid(), "Invalid connection object");
 
+	if (isCompressed() && !compressionAdapter().decompressionNeedInput())
+	{
+		// There's data left to decompress, so an empty read queue wouldn't mean that the connection is closed
+		return {};
+	}
+
 	// Check whether the socket is still connected
 	const auto checkConnRes = checkConnectionsReadable(selfConnList_, *connStatusDescriptorSet_, std::chrono::milliseconds{ 0 });
 	if (!checkConnRes.has_value())
@@ -152,6 +158,59 @@ net::result<void> TCPClientConnection::connectionStatus() const
 		}
 	}
 	return {};
+}
+
+void TCPClientConnection::beginGracefulClose()
+{
+	if (!isValid())
+	{
+		return;
+	}
+	// NOTE: Closing the socket while there's unread incoming data resets the connection, and may discard sent data.
+#if defined(WZ_OS_WIN)
+	const auto ret = ::shutdown(getRawSocketFd(), SD_SEND);
+#else
+	const auto ret = ::shutdown(getRawSocketFd(), SHUT_WR);
+#endif
+	if (ret == SOCKET_ERROR)
+	{
+		// The connection is broken, which `isClosedByOtherSide()` notices too
+		const auto errMsg = make_network_error_code(tcp::getSockErr()).message();
+		debug(LOG_NET, "Failed to shut down socket %p: %s", static_cast<void*>(socket_), errMsg.c_str());
+	}
+}
+
+bool TCPClientConnection::isGracefulCloseFinished()
+{
+	// There's no other way to tell that everything was received
+	return isClosedByOtherSide();
+}
+
+bool TCPClientConnection::isClosedByOtherSide()
+{
+	if (!isValid())
+	{
+		return true;
+	}
+	constexpr int MAX_READS = 64; // The other side may still be sending
+	char discarded[4096];
+	for (int i = 0; i < MAX_READS; ++i)
+	{
+		const ssize_t received = ::recv(getRawSocketFd(), discarded, sizeof(discarded), 0);
+		if (received == 0)
+		{
+			return true;
+		}
+		if (received == SOCKET_ERROR)
+		{
+			const auto sockErr = tcp::getSockErr();
+			if (sockErr != EINTR)
+			{
+				return sockErr != EWOULDBLOCK;
+			}
+		}
+	}
+	return false;
 }
 
 void TCPClientConnection::setConnectedTimeout(std::chrono::milliseconds timeout)

@@ -24,6 +24,10 @@
 
 #include "lib/framework/frame.h" // for ASSERT
 
+#include <chrono>
+
+static constexpr std::chrono::seconds EXIT_DRAIN_TIMEOUT{ 5 };
+
 PendingWritesManagerMap& PendingWritesManagerMap::instance()
 {
 	static PendingWritesManagerMap* const instance = new PendingWritesManagerMap();
@@ -67,8 +71,10 @@ void PendingWritesManagerMap::Shutdown()
 		const std::lock_guard<std::mutex> guard {mtx_};
 		managers.swap(pendingWritesManagers_);
 	}
+	// Let closed connections deliver their remaining data (ex. a message that we're leaving)
+	const auto drainDeadline = std::chrono::steady_clock::now() + EXIT_DRAIN_TIMEOUT;
 	for (auto& it : managers)
 	{
-		it.second->deinitialize();
+		it.second->deinitialize(drainDeadline);
 	}
 }

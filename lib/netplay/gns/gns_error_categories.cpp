@@ -322,6 +322,8 @@ std::error_condition GNSGeneralErrorCategory::default_error_condition(int ev) co
 	case k_EResultBusy:
 	case k_EResultPending:
 		return std::errc::operation_would_block;
+	case k_EResultLimitExceeded: // The send buffer is full
+		return std::errc::no_buffer_space;
 	default:
 		return std::error_condition(ev, *this);
 	}
